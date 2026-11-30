@@ -1,157 +1,229 @@
-import { NextResponse } from 'next/server';
-import { google } from 'googleapis';
-import sql from '@/lib/db';
+import { NextResponse } from "next/server";
+import { google } from "googleapis";
+import sql from "@/lib/db";
 
-// Helper: Dispatch WhatsApp template messages via Meta Graph API
-async function sendDirectWhatsAppAlerts(recipients:any, branchLabel:string, reviewerName:string, ratingValue:string, reviewText:string) {
-  const PHONE_NUMBER_ID = process.env.META_PHONE_NUMBER_ID;
-  const ACCESS_TOKEN = process.env.META_PERMANENT_TOKEN;
-  const TEMPLATE_NAME = 'low_rating_alert'; // Must match your approved Meta template
-  const LANGUAGE_CODE = 'en';
+const STAR_RATING_MAP: Record<string, string> = {
+  ONE: "1",
+  TWO: "2",
+  THREE: "3",
+  FOUR: "4",
+  FIVE: "5",
+};
 
-  const metaApiUrl = `https://facebook.com{PHONE_NUMBER_ID}/messages`;
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
 
-  for (const recipientPhone of recipients) {
+    if (!body?.message?.data) {
+      return NextResponse.json(
+        { message: "No Pub/Sub data payload" },
+        { status: 200 }
+      );
+    }
+
+    // 1. Decode Pub/Sub Base64 payload
+    const decodedString = Buffer.from(body.message.data, "base64").toString(
+      "utf-8"
+    );
+    const pubsubPayload = JSON.parse(decodedString);
+    const fullReviewName: string | undefined = pubsubPayload.reviewName;
+
+    if (!fullReviewName) {
+      return NextResponse.json(
+        { message: "No reviewName in payload" },
+        { status: 200 }
+      );
+    }
+
+    // Extract location path: "accounts/{accountId}/locations/{locationId}"
+    const fullLocationName = fullReviewName.split("/reviews/")[0];
+    const reviewId = fullReviewName.split("/reviews/")[1] || fullReviewName;
+
+    // 2. Prevent duplicate alerts if Pub/Sub retries
+    const existing = await sql`
+      SELECT id FROM sent_alerts
+      WHERE google_review_id = ${reviewId} AND status = 'sent'
+      LIMIT 1
+    `;
+    if (existing.length > 0) {
+      return NextResponse.json(
+        { message: "Alert already processed" },
+        { status: 200 }
+      );
+    }
+
+    // 3. Look up active branch, client_id, and refresh_token
+    const [branchRecord] = await sql`
+      SELECT 
+        cb.id AS branch_id,
+        cb.client_id,
+        cb.branch_name,
+        c.refresh_token
+      FROM client_branches cb
+      JOIN clients c ON cb.client_id = c.id
+      WHERE cb.google_location_id = ${fullLocationName}
+        AND cb.is_active = TRUE
+        AND c.is_active = TRUE
+      LIMIT 1
+    `;
+
+    if (!branchRecord) {
+      return NextResponse.json(
+        { message: "Branch or client inactive/not found" },
+        { status: 200 }
+      );
+    }
+
+    // 4. Fetch enabled recipient WhatsApp numbers for this branch
+    const recipients = await sql`
+      SELECT phone_number
+      FROM alert_recipients
+      WHERE branch_id = ${branchRecord.branch_id}
+        AND is_enabled = TRUE
+    `;
+
+    if (recipients.length === 0) {
+      return NextResponse.json(
+        { message: "No enabled recipients for branch" },
+        { status: 200 }
+      );
+    }
+
+    const phoneList = recipients.map((r) => r.phone_number);
+
+    // 5. Authenticate with Google OAuth2 and fetch the review details
+    const oauth2Client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      process.env.GOOGLE_REDIRECT_URI
+    );
+    oauth2Client.setCredentials({ refresh_token: branchRecord.refresh_token });
+
+    const { token: accessToken } = await oauth2Client.getAccessToken();
+
+    const reviewRes = await fetch(`https://googleapis.com{fullReviewName}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    if (!reviewRes.ok) {
+      const errText = await reviewRes.text();
+      console.error("Failed to fetch review from Google:", errText);
+      return NextResponse.json(
+        { error: "Failed to fetch review" },
+        { status: 200 }
+      );
+    }
+
+    const review = await reviewRes.json();
+    const numericRating = STAR_RATING_MAP[review.starRating] || "0";
+
+    // 6. Trigger WhatsApp alerts only for low ratings (1 or 2 stars)
+    if (numericRating === "1" || numericRating === "2") {
+      const reviewerName = review.reviewer?.displayName || "Anonymous Customer";
+      const cleanComment = (review.comment || "No written comment provided.")
+        .replace(/[\r\n\t]+/g, " ")
+        .trim();
+
+      await sendDirectWhatsAppAlerts({
+        clientId: branchRecord.client_id,
+        branchId: branchRecord.branch_id,
+        reviewId,
+        phoneList,
+        branchLabel: branchRecord.branch_name,
+        reviewerName,
+        ratingValue: numericRating,
+        reviewText: cleanComment,
+      });
+    }
+
+    return NextResponse.json({ success: true }, { status: 200 });
+  } catch (error) {
+    console.error("Webhook processing error:", error);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 200 }
+    );
+  }
+}
+
+async function sendDirectWhatsAppAlerts({
+  clientId,
+  branchId,
+  reviewId,
+  phoneList,
+  branchLabel,
+  reviewerName,
+  ratingValue,
+  reviewText,
+}: {
+  clientId: number;
+  branchId: number;
+  reviewId: string;
+  phoneList: string[];
+  branchLabel: string;
+  reviewerName: string;
+  ratingValue: string;
+  reviewText: string;
+}) {
+  for (const phone of phoneList) {
     const payload = {
-      messaging_product: 'whatsapp',
-      to: recipientPhone,
-      type: 'template',
+      messaging_product: "whatsapp",
+      to: phone,
+      type: "template",
       template: {
-        name: TEMPLATE_NAME,
-        language: { code: LANGUAGE_CODE },
+        name: "low_rating_alert",
+        language: { code: "en" },
         components: [
           {
-            type: 'body',
+            type: "body",
             parameters: [
-              { type: 'text', text: `${branchLabel} - ${reviewerName}` }, // Maps to {{1}}
-              { type: 'text', text: ratingValue },                        // Maps to {{2}}
-              { type: 'text', text: reviewText },                         // Maps to {{3}}
+              { type: "text", text: `${branchLabel} - ${reviewerName}` },
+              { type: "text", text: ratingValue },
+              { type: "text", text: reviewText },
             ],
           },
         ],
       },
     };
 
-    try {
-      const response = await fetch(metaApiUrl, {
-        method: 'POST',
+    const response = await fetch(
+      `https://facebook.com{process.env.META_PHONE_NUMBER_ID}/messages`,
+      {
+        method: "POST",
         headers: {
-          Authorization: `Bearer ${ACCESS_TOKEN}`,
-          'Content-Type': 'application/json',
+          Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
+          "Content-Type": "application/json",
         },
         body: JSON.stringify(payload),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        console.error(`Meta API error for ${recipientPhone}:`, data);
-      } else {
-        console.log(`Alert sent to ${recipientPhone}. Message ID:`, data.messages?.[0]?.id);
       }
-    } catch (error:any) {
-      console.error(`Network error sending to ${recipientPhone}:`, error.message);
-    }
-  }
-}
-
-// POST Handler triggered by Google Cloud Pub/Sub
-export async function POST(request:any) {
-  try {
-    const body = await request.json();
-
-    // 1. Decode Base64 Pub/Sub message
-    const pubsubMessage = body?.message;
-    if (!pubsubMessage || !pubsubMessage.data) {
-      return NextResponse.json({ message: 'No Pub/Sub data found' }, { status: 200 });
-    }
-
-    const decodedString = Buffer.from(pubsubMessage.data, 'base64').toString('utf-8');
-    const notificationData = JSON.parse(decodedString);
-
-    // Format: "accounts/123/locations/456/reviews/789"
-    const reviewResourceName = notificationData.reviewName;
-    if (!reviewResourceName) {
-      return NextResponse.json({ message: 'No reviewName in payload' }, { status: 200 });
-    }
-
-    // Extract "accounts/123/locations/456"
-    const locationPath = reviewResourceName.split('/reviews/')[0];
-
-    // 2. Join `client_branches` and `clients` to get branch details and parent refresh_token
-    const branchRows = await sql`
-      SELECT 
-        b.id AS branch_id,
-        b.branch_name,
-        c.business_name,
-        c.refresh_token
-      FROM client_branches b
-      JOIN clients c ON b.client_id = c.id
-      WHERE b.google_location_id = ${locationPath}
-        AND b.is_active = TRUE
-        AND c.is_active = TRUE
-      LIMIT 1
-    `;
-
-    if (!branchRows || branchRows.length === 0) {
-      return NextResponse.json({ message: 'Branch not found or inactive' }, { status: 200 });
-    }
-
-    const branch = branchRows[0];
-
-    // 3. Authenticate silently using parent client's refresh_token
-    const oauth2Client = new google.auth.OAuth2(
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_SECRET
-    );
-    oauth2Client.setCredentials({ refresh_token: branch.refresh_token });
-
-    const { token: freshAccessToken } = await oauth2Client.getAccessToken();
-
-    // 4. Fetch full review details from Google API
-    const reviewUrl = `https://googleapis.com{reviewResourceName}`;
-    const reviewResponse = await fetch(reviewUrl, {
-      headers: { Authorization: `Bearer ${freshAccessToken}` },
-    });
-
-    if (!reviewResponse.ok) {
-      throw new Error(`Failed to fetch review from Google: ${reviewResponse.statusText}`);
-    }
-
-    const review = await reviewResponse.json();
-
-    // 5. Filter: Only proceed if starRating is ONE
-    if (review.starRating !== 'ONE') {
-      return NextResponse.json({ message: 'Skipped non-1-star review' }, { status: 200 });
-    }
-
-    // 6. Query `alert_recipients` using `branch_id`
-    const recipientRows = await sql`
-      SELECT phone_number 
-      FROM alert_recipients 
-      WHERE branch_id = ${branch.branch_id} 
-        AND is_enabled = TRUE
-    `;
-
-    if (!recipientRows || recipientRows.length === 0) {
-      return NextResponse.json({ message: 'No active WhatsApp recipients for this branch' }, { status: 200 });
-    }
-
-    const phoneList = recipientRows.map((r) => r.phone_number);
-    const branchLabel = `${branch.business_name} (${branch.branch_name})`;
-
-    // 7. Dispatch WhatsApp alerts directly via Meta Cloud API
-    await sendDirectWhatsAppAlerts(
-      phoneList,
-      branchLabel,
-      review.reviewer?.displayName || 'Anonymous Customer',
-      '1',
-      review.comment || 'No written comment provided.'
     );
 
-    return NextResponse.json({ status: 'Success', message: '1-Star alerts dispatched' }, { status: 200 });
+    const data = await response.json();
 
-  } catch (error) {
-    console.error('Next.js Webhook Processing Error:', error);
-    return NextResponse.json({ error: 'Internal processing error' }, { status: 200 });
+    if (response.ok) {
+      const metaMessageId = data.messages?.[0]?.id || null;
+      await sql`
+        INSERT INTO sent_alerts (
+          client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
+        )
+        VALUES (
+          ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
+        ratingValue
+      )}, ${reviewText}, ${phone}, ${metaMessageId}, 'sent'
+        )
+      `;
+    } else {
+      const errorMsg = data.error?.message || "Unknown Meta API error";
+      await sql`
+        INSERT INTO sent_alerts (
+          client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, status, error_message
+        )
+        VALUES (
+          ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
+        ratingValue
+      )}, ${reviewText}, ${phone}, 'failed', ${errorMsg}
+        )
+      `;
+    }
   }
 }

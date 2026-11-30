@@ -32,7 +32,7 @@ type PageProps = {
     searchParams: Promise<{[key: string]: string | string[] | undefined}>;
 };
 async function AlertRecipientsList() {
-    const result = await sql`SELECT * FROM alert_recipients`;
+    const result = await getPhoneNumbers();
     const rows = [...result];
     return <DataTable tableData={rows} tableType="phoneno" />;
 }
