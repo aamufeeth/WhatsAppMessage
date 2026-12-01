@@ -41,8 +41,8 @@ export default function RootLayout({children}: LayoutProps<"/">) {
     const menuItems: any = [
         {name: "Home", icon: LayoutDashboard},
         {name: "Branches", icon: Building2},
-        {name: "Phone Directory", icon: Phone},
-        {name: "Settings", icon: Settings},
+        // {name: "PhoneDirectory", icon: Phone},
+        // {name: "Settings", icon: Settings},
     ];
     return (
         <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
