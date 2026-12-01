@@ -26,11 +26,18 @@ export async function POST(request: Request) {
       "utf-8"
     );
     const pubsubPayload = JSON.parse(decodedString);
-    const fullReviewName: string | undefined = pubsubPayload.reviewName;
+
+    // Support both Google's official "review" key and custom "reviewName" test key
+    const fullReviewName: string | undefined =
+      pubsubPayload.review || pubsubPayload.reviewName;
 
     if (!fullReviewName) {
+      console.warn(
+        "Webhook received payload without review field:",
+        pubsubPayload
+      );
       return NextResponse.json(
-        { message: "No reviewName in payload" },
+        { message: "No review path in payload" },
         { status: 200 }
       );
     }
@@ -68,6 +75,10 @@ export async function POST(request: Request) {
     `;
 
     if (!branchRecord) {
+      console.warn(
+        "Branch or client inactive/not found for:",
+        fullLocationName
+      );
       return NextResponse.json(
         { message: "Branch or client inactive/not found" },
         { status: 200 }
@@ -83,6 +94,10 @@ export async function POST(request: Request) {
     `;
 
     if (recipients.length === 0) {
+      console.warn(
+        "No enabled recipients for branch_id:",
+        branchRecord.branch_id
+      );
       return NextResponse.json(
         { message: "No enabled recipients for branch" },
         { status: 200 }
@@ -166,9 +181,12 @@ async function sendDirectWhatsAppAlerts({
   reviewText: string;
 }) {
   for (const phone of phoneList) {
+    // Strip '+' or spaces from phone number (e.g., "+91 9876543210" -> "919876543210")
+    const sanitizedPhone = phone.replace(/[^\d]/g, "");
+
     const payload = {
       messaging_product: "whatsapp",
-      to: phone,
+      to: sanitizedPhone,
       type: "template",
       template: {
         name: "low_rating_alert",
@@ -209,11 +227,12 @@ async function sendDirectWhatsAppAlerts({
         VALUES (
           ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
         ratingValue
-      )}, ${reviewText}, ${phone}, ${metaMessageId}, 'sent'
+      )}, ${reviewText}, ${sanitizedPhone}, ${metaMessageId}, 'sent'
         )
       `;
     } else {
       const errorMsg = data.error?.message || "Unknown Meta API error";
+      console.error("Meta WhatsApp API error:", errorMsg, data);
       await sql`
         INSERT INTO sent_alerts (
           client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, status, error_message
@@ -221,7 +240,7 @@ async function sendDirectWhatsAppAlerts({
         VALUES (
           ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
         ratingValue
-      )}, ${reviewText}, ${phone}, 'failed', ${errorMsg}
+      )}, ${reviewText}, ${sanitizedPhone}, 'failed', ${errorMsg}
         )
       `;
     }
