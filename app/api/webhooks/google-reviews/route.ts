@@ -32,10 +32,7 @@ export async function POST(request: Request) {
       pubsubPayload.review || pubsubPayload.reviewName;
 
     if (!fullReviewName) {
-      console.warn(
-        "Webhook received payload without review field:",
-        pubsubPayload
-      );
+      console.warn("Webhook received payload without review field:", pubsubPayload);
       return NextResponse.json(
         { message: "No review path in payload" },
         { status: 200 }
@@ -75,10 +72,7 @@ export async function POST(request: Request) {
     `;
 
     if (!branchRecord) {
-      console.warn(
-        "Branch or client inactive/not found for:",
-        fullLocationName
-      );
+      console.warn("Branch or client inactive/not found for:", fullLocationName);
       return NextResponse.json(
         { message: "Branch or client inactive/not found" },
         { status: 200 }
@@ -94,10 +88,7 @@ export async function POST(request: Request) {
     `;
 
     if (recipients.length === 0) {
-      console.warn(
-        "No enabled recipients for branch_id:",
-        branchRecord.branch_id
-      );
+      console.warn("No enabled recipients for branch_id:", branchRecord.branch_id);
       return NextResponse.json(
         { message: "No enabled recipients for branch" },
         { status: 200 }
@@ -116,9 +107,12 @@ export async function POST(request: Request) {
 
     const { token: accessToken } = await oauth2Client.getAccessToken();
 
-    const reviewRes = await fetch(`https://googleapis.com{fullReviewName}`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const reviewRes = await fetch(
+      `https://googleapis.com{fullReviewName}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
 
     if (!reviewRes.ok) {
       const errText = await reviewRes.text();
