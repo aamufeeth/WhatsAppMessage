@@ -3,9 +3,13 @@ import { google } from "googleapis";
 import sql from "@/lib/db";
 
 // Construct API hostnames safely so copy-paste cannot strip subdomains or paths
-const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(".");
+const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(
+  "."
+);
 const NOTIF_HOST = ["mybusinessnotifications", "googleapis", "com"].join(".");
-const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(".");
+const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(
+  "."
+);
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -47,7 +51,11 @@ export async function GET(request: Request) {
 
     if (!accountsRes.ok) {
       const errText = await accountsRes.text();
-      console.error("Failed to fetch GBP accounts:", accountsRes.status, errText);
+      console.error(
+        "Failed to fetch GBP accounts:",
+        accountsRes.status,
+        errText
+      );
       return NextResponse.json(
         { error: "Failed to fetch Google Business accounts", details: errText },
         { status: 500 }
@@ -55,7 +63,9 @@ export async function GET(request: Request) {
     }
 
     const accountsData = await accountsRes.json();
-    const accountList = Array.isArray(accountsData.accounts) ? accountsData.accounts : [];
+    const accountList = Array.isArray(accountsData.accounts)
+      ? accountsData.accounts
+      : [];
     const account = accountList.at(0);
 
     if (!account?.name) {
@@ -66,7 +76,8 @@ export async function GET(request: Request) {
     }
 
     const googleAccountName: string = account.name; // e.g., "accounts/1160695535239926..."
-    const businessDisplayName: string = account.accountName || "Client Business";
+    const businessDisplayName: string =
+      account.accountName || "Client Business";
 
     // 3. Register your Google Cloud Pub/Sub Topic for Review Notifications
     if (process.env.GCP_PROJECT_ID && process.env.PUBSUB_TOPIC_NAME) {
@@ -141,7 +152,9 @@ export async function GET(request: Request) {
 
     if (locationsRes.ok) {
       const locationsData = await locationsRes.json();
-      const locations = Array.isArray(locationsData.locations) ? locationsData.locations : [];
+      const locations = Array.isArray(locationsData.locations)
+        ? locationsData.locations
+        : [];
 
       for (const loc of locations) {
         const fullLocationId = loc.name.startsWith("accounts/")
@@ -161,6 +174,7 @@ export async function GET(request: Request) {
             UPDATE client_branches
             SET
               client_id = ${clientId},
+              google_account_id = ${googleAccountName},
               branch_name = ${branchTitle},
               is_active = TRUE
             WHERE id = ${existingBranch.id}
@@ -169,12 +183,14 @@ export async function GET(request: Request) {
           await sql`
             INSERT INTO client_branches (
               client_id,
+              google_account_id,
               google_location_id,
               branch_name,
               is_active
             )
             VALUES (
               ${clientId},
+              ${googleAccountName},
               ${fullLocationId},
               ${branchTitle},
               TRUE
@@ -187,7 +203,9 @@ export async function GET(request: Request) {
     }
 
     // 6. Redirect back to your branches page
-    return NextResponse.redirect(new URL("/branches?connected=true", request.url));
+    return NextResponse.redirect(
+      new URL("/branches?connected=true", request.url)
+    );
   } catch (error: any) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(
