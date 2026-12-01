@@ -55,9 +55,9 @@ export default function AddPopup({branches}: ModalHandlerProps) {
 
                         <FormField label="Assign Branch Office *">
                             <select className="input-field bg-white" name="branch">
-                                {branches.map((branch, index) => (
-                                    <option key={branch} value={index}>
-                                        {branch}
+                                {branches.map((branch:any) => (
+                                    <option key={branch.id} value={branch.id}>
+                                        {branch.branch_name}
                                     </option>
                                 ))}
                             </select>
