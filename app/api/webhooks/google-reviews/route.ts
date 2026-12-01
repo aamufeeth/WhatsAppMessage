@@ -127,6 +127,7 @@ export async function POST(request: Request) {
     const { token: accessToken } = await oauth2Client.getAccessToken();
 
     const reviewUrl = `https://${REVIEWS_HOST}/v4/${fullReviewName}`;
+    console.log("Fetching Google Review URL:", reviewUrl);
     const reviewRes = await fetch(reviewUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
