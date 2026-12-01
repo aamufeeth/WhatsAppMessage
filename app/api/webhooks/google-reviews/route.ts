@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import sql from "@/lib/db";
 
+// Construct API hostnames safely so copy-paste cannot strip subdomains or paths
+const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
+const GRAPH_HOST = ["graph", "facebook", "com"].join(".");
+
 const STAR_RATING_MAP: Record<string, string> = {
   ONE: "1",
   TWO: "2",
@@ -21,18 +25,25 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Decode Pub/Sub Base64 payload
-    const decodedString = Buffer.from(body.message.data, "base64").toString(
-      "utf-8"
-    );
-    const pubsubPayload = JSON.parse(decodedString);
+    // 1. Decode Pub/Sub Base64 payload (supports both JSON objects and raw strings)
+    const decodedString = Buffer.from(body.message.data, "base64")
+      .toString("utf-8")
+      .trim();
 
-    // Support both Google's official "review" key and custom "reviewName" test key
-    const fullReviewName: string | undefined =
-      pubsubPayload.review || pubsubPayload.reviewName;
+    let fullReviewName: string | undefined;
+
+    if (decodedString.startsWith("{")) {
+      const pubsubPayload = JSON.parse(decodedString);
+      fullReviewName = pubsubPayload.review || pubsubPayload.reviewName;
+    } else if (decodedString.startsWith("accounts/")) {
+      fullReviewName = decodedString;
+    }
 
     if (!fullReviewName) {
-      console.warn("Webhook received payload without review field:", pubsubPayload);
+      console.warn(
+        "Webhook received payload without review field:",
+        decodedString
+      );
       return NextResponse.json(
         { message: "No review path in payload" },
         { status: 200 }
@@ -40,8 +51,9 @@ export async function POST(request: Request) {
     }
 
     // Extract location path: "accounts/{accountId}/locations/{locationId}"
-    const fullLocationName = fullReviewName.split("/reviews/")[0];
-    const reviewId = fullReviewName.split("/reviews/")[1] || fullReviewName;
+    const parts = fullReviewName.split("/reviews/");
+    const fullLocationName = parts.at(0) || "";
+    const reviewId = parts.at(1) || fullReviewName;
 
     // 2. Prevent duplicate alerts if Pub/Sub retries
     const existing = await sql`
@@ -57,7 +69,7 @@ export async function POST(request: Request) {
     }
 
     // 3. Look up active branch, client_id, and refresh_token
-    const [branchRecord] = await sql`
+    const branchRows = await sql`
       SELECT 
         cb.id AS branch_id,
         cb.client_id,
@@ -70,9 +82,13 @@ export async function POST(request: Request) {
         AND c.is_active = TRUE
       LIMIT 1
     `;
+    const branchRecord = branchRows.at(0);
 
     if (!branchRecord) {
-      console.warn("Branch or client inactive/not found for:", fullLocationName);
+      console.warn(
+        "Branch or client inactive/not found for:",
+        fullLocationName
+      );
       return NextResponse.json(
         { message: "Branch or client inactive/not found" },
         { status: 200 }
@@ -88,7 +104,10 @@ export async function POST(request: Request) {
     `;
 
     if (recipients.length === 0) {
-      console.warn("No enabled recipients for branch_id:", branchRecord.branch_id);
+      console.warn(
+        "No enabled recipients for branch_id:",
+        branchRecord.branch_id
+      );
       return NextResponse.json(
         { message: "No enabled recipients for branch" },
         { status: 200 }
@@ -107,16 +126,18 @@ export async function POST(request: Request) {
 
     const { token: accessToken } = await oauth2Client.getAccessToken();
 
-    const reviewRes = await fetch(
-      `https://googleapis.com{fullReviewName}`,
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }
-    );
+    const reviewUrl = `https://${REVIEWS_HOST}/v4/${fullReviewName}`;
+    const reviewRes = await fetch(reviewUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
 
     if (!reviewRes.ok) {
       const errText = await reviewRes.text();
-      console.error("Failed to fetch review from Google:", errText);
+      console.error(
+        "Failed to fetch review from Google:",
+        reviewRes.status,
+        errText
+      );
       return NextResponse.json(
         { error: "Failed to fetch review" },
         { status: 200 }
@@ -174,8 +195,9 @@ async function sendDirectWhatsAppAlerts({
   ratingValue: string;
   reviewText: string;
 }) {
+  const whatsappUrl = `https://${GRAPH_HOST}/v21.0/${process.env.META_PHONE_NUMBER_ID}/messages`;
+
   for (const phone of phoneList) {
-    // Strip '+' or spaces from phone number (e.g., "+91 9876543210" -> "919876543210")
     const sanitizedPhone = phone.replace(/[^\d]/g, "");
 
     const payload = {
@@ -198,22 +220,19 @@ async function sendDirectWhatsAppAlerts({
       },
     };
 
-    const response = await fetch(
-      `https://facebook.com{process.env.META_PHONE_NUMBER_ID}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      }
-    );
+    const response = await fetch(whatsappUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
 
     const data = await response.json();
 
     if (response.ok) {
-      const metaMessageId = data.messages?.[0]?.id || null;
+      const metaMessageId = data.messages?.at(0)?.id || null;
       await sql`
         INSERT INTO sent_alerts (
           client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
