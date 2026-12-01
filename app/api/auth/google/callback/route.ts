@@ -2,19 +2,21 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import sql from "@/lib/db";
 
-export async function GET(request: any) {
+export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || request.url;
   const code = searchParams.get("code");
+  // If you pass the logged-in userId via OAuth `state`, extract it here:
+  const userId = searchParams.get("state");
 
   if (!code) {
     return NextResponse.json(
-      { error: "Authorization code missing from Google." },
+      { error: "Missing authorization code" },
       { status: 400 }
     );
   }
 
   try {
+    // 1. Exchange authorization code for OAuth2 tokens
     const oauth2Client = new google.auth.OAuth2(
       process.env.GOOGLE_CLIENT_ID,
       process.env.GOOGLE_CLIENT_SECRET,
@@ -24,124 +26,145 @@ export async function GET(request: any) {
     const { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
 
-    if (!tokens.refresh_token) {
+    const accessToken = tokens.access_token;
+    const refreshToken = tokens.refresh_token;
+
+    if (!accessToken) {
       return NextResponse.json(
-        {
-          error:
-            "No refresh_token returned. Revoke app access in your Google Account settings and try again.",
-        },
+        { error: "Failed to retrieve Google access token" },
         { status: 400 }
       );
     }
 
-    const mybusinessAccount = google.mybusinessaccountmanagement({
-      version: "v1",
-      auth: oauth2Client,
+    // 2. Fetch Google Business Profile Account(s)
+    const accountsRes = await fetch("https://googleapis.com", {
+      headers: { Authorization: `Bearer ${accessToken}` },
     });
 
-    const mybusinessInfo = google.mybusinessbusinessinformation({
-      version: "v1",
-      auth: oauth2Client,
-    });
-
-    const mybusinessNotifications = google.mybusinessnotifications({
-      version: "v1",
-      auth: oauth2Client,
-    });
-
-    const accountsRes = await mybusinessAccount.accounts.list();
-    const accounts = accountsRes.data.accounts || [];
-
-    if (accounts.length === 0) {
+    if (!accountsRes.ok) {
+      const errText = await accountsRes.text();
+      console.error("Failed to fetch GBP accounts:", errText);
       return NextResponse.json(
-        { error: "No Google Business Profile accounts found." },
+        { error: "Failed to fetch Google Business accounts" },
+        { status: 500 }
+      );
+    }
+
+    const accountsData = await accountsRes.json();
+    const account = accountsData.accounts?.[0]; // e.g., { name: "accounts/123456789", accountName: "..." }
+
+    if (!account?.name) {
+      return NextResponse.json(
+        { error: "No Google Business Profile account found" },
         { status: 404 }
       );
     }
 
-    const syncedSummary = [];
+    const googleAccountName: string = account.name; // "accounts/123456789"
+    const businessDisplayName: string =
+      account.accountName || "Client Business";
 
-    for (const account of accounts) {
-      const googleAccountId = account.name || "Unnamed";
-      const businessName = account.accountName || "Unnamed Business";
+    // 3. Register your Google Cloud Pub/Sub Topic for Review Notifications
+    const pubsubTopic = `projects/${process.env.GCP_PROJECT_ID}/topics/${process.env.TOPIC_NAME}`;
 
-      const [savedClient] = await sql`
-        INSERT INTO clients (business_name, google_account_id, refresh_token, is_active)
-        VALUES (${businessName}, ${googleAccountId}, ${tokens.refresh_token}, TRUE)
-        ON CONFLICT (google_account_id) 
-        DO UPDATE SET 
-          refresh_token = EXCLUDED.refresh_token,
-          business_name = EXCLUDED.business_name
-        RETURNING id
-      `;
-
-      const clientId = savedClient.id;
-
-      // Subscribe the account to Google Cloud Pub/Sub via SDK (No URL needed)
-      await mybusinessNotifications.accounts.updateNotificationSetting({
-        name: `${googleAccountId}/notificationSetting`,
-        updateMask: "pubsubTopic,notificationTypes",
-        requestBody: {
-          name: `${googleAccountId}/notificationSetting`,
-          pubsubTopic: process.env.PUBSUB_TOPIC_NAME,
-          notificationTypes: ["NEW_REVIEW"],
+    const notifRes = await fetch(
+      `https://googleapis.com{googleAccountName}/notificationSetting?updateMask=pubsubTopic,notificationTypes`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
         },
-      });
+        body: JSON.stringify({
+          name: `${googleAccountName}/notificationSetting`,
+          pubsubTopic,
+          notificationTypes: ["NEW_REVIEW", "UPDATED_REVIEW"],
+        }),
+      }
+    );
 
-      const locationsRes = await mybusinessInfo.accounts.locations.list({
-        parent: googleAccountId,
-        readMask: "name,title",
-      });
+    const notifData = await notifRes.json();
+    if (!notifRes.ok) {
+      console.error("Failed to update GBP notificationSetting:", notifData);
+    } else {
+      console.log("GBP notificationSetting linked successfully:", notifData);
+    }
 
-      const locations = locationsRes.data.locations || [];
-      const savedBranches = [];
+    // 4. Save or update the client in your database
+    // Note: Adjust columns (e.g. user_id, google_account_id) to match your exact `clients` table schema
+    const [clientRecord] = await sql`
+      INSERT INTO clients (
+        user_id,
+        client_name,
+        google_account_id,
+        refresh_token,
+        is_active
+      )
+      VALUES (
+        ${userId ? Number(userId) : 1},
+        ${businessDisplayName},
+        ${googleAccountName},
+        ${refreshToken || null},
+        TRUE
+      )
+      ON CONFLICT (google_account_id)
+      DO UPDATE SET
+        refresh_token = COALESCE(EXCLUDED.refresh_token, clients.refresh_token),
+        is_active = TRUE
+      RETURNING id
+    `;
+
+    // 5. Fetch all locations (branches) under this Google Business account
+    const locationsRes = await fetch(
+      `https://googleapis.com{googleAccountName}/locations?readMask=name,title`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+
+    if (locationsRes.ok) {
+      const locationsData = await locationsRes.json();
+      const locations = locationsData.locations || [];
 
       for (const loc of locations) {
-        const fullLocationId = `${googleAccountId}/${loc.name}`;
-        const branchName = loc.title || "Main Branch";
+        // loc.name from v1 Business Information API is "locations/987654321".
+        // Combine with googleAccountName so it matches your webhook's "accounts/123/locations/987654321" format:
+        const fullLocationId = loc.name.startsWith("accounts/")
+          ? loc.name
+          : `${googleAccountName}/${loc.name}`;
+        const branchTitle = loc.title || "Main Branch";
 
         await sql`
           INSERT INTO client_branches (
-            client_id, 
-            google_account_id, 
-            branch_name, 
-            google_location_id, 
+            client_id,
+            google_location_id,
+            branch_name,
             is_active
           )
           VALUES (
-            ${clientId}, 
-            ${googleAccountId}, 
-            ${branchName}, 
-            ${fullLocationId}, 
+            ${clientRecord.id},
+            ${fullLocationId},
+            ${branchTitle},
             TRUE
           )
-          ON CONFLICT (google_location_id) 
-          DO UPDATE SET 
+          ON CONFLICT (google_location_id)
+          DO UPDATE SET
             branch_name = EXCLUDED.branch_name,
-            google_account_id = EXCLUDED.google_account_id
+            is_active = TRUE
         `;
-
-        savedBranches.push({ branchName, fullLocationId });
       }
-
-      syncedSummary.push({
-        businessName,
-        googleAccountId,
-        branchesSynced: savedBranches.length,
-        branches: savedBranches,
-      });
+    } else {
+      console.error("Failed to fetch locations:", await locationsRes.text());
     }
 
-  
-    return NextResponse.redirect(new URL('/?sync=success', baseUrl));
-    
-  } catch (error: any) {
-    console.error("OAuth Sync Error:", error);
+    // 6. Redirect back to your dashboard/branches page after syncing
+    return NextResponse.redirect(
+      new URL("/branches?connected=true", request.url)
+    );
+  } catch (error) {
+    console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(
-      {
-        error: "Failed to sync Google Business Profile.",
-        details: error.message,
-      },
+      { error: "Failed to complete Google Business Profile sync" },
       { status: 500 }
     );
   }
