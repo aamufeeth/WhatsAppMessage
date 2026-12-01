@@ -109,7 +109,7 @@ export async function GET(request: Request) {
       await sql`
         UPDATE clients
         SET
-          client_name = ${businessDisplayName},
+          business_name = ${businessDisplayName},
           refresh_token = COALESCE(${refreshToken || null}, refresh_token),
           is_active = TRUE
         WHERE id = ${clientId}
@@ -117,7 +117,7 @@ export async function GET(request: Request) {
     } else {
       const insertedClients = await sql`
         INSERT INTO clients (
-          client_name,
+          business_name,
           google_account_id,
           refresh_token,
           is_active
