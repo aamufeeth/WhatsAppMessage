@@ -218,7 +218,10 @@ export async function GET(request: Request) {
   } catch (error) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(
-      { error: "Failed to complete Google Business Profile sync" },
+      {
+        error: "Failed to complete Google Business Profile sync",
+        details: error|| String(error),
+      },
       { status: 500 }
     );
   }
