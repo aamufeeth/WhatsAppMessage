@@ -3,18 +3,13 @@ import { google } from "googleapis";
 import sql from "@/lib/db";
 
 // Construct API hostnames safely so copy-paste cannot strip subdomains or paths
-const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(
-  "."
-);
+const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(".");
 const NOTIF_HOST = ["mybusinessnotifications", "googleapis", "com"].join(".");
-const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(
-  "."
-);
+const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(".");
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
-  const stateParam = searchParams.get("state");
 
   if (!code) {
     return NextResponse.json(
@@ -52,11 +47,7 @@ export async function GET(request: Request) {
 
     if (!accountsRes.ok) {
       const errText = await accountsRes.text();
-      console.error(
-        "Failed to fetch GBP accounts:",
-        accountsRes.status,
-        errText
-      );
+      console.error("Failed to fetch GBP accounts:", accountsRes.status, errText);
       return NextResponse.json(
         { error: "Failed to fetch Google Business accounts", details: errText },
         { status: 500 }
@@ -64,9 +55,7 @@ export async function GET(request: Request) {
     }
 
     const accountsData = await accountsRes.json();
-    const accountList = Array.isArray(accountsData.accounts)
-      ? accountsData.accounts
-      : [];
+    const accountList = Array.isArray(accountsData.accounts) ? accountsData.accounts : [];
     const account = accountList.at(0);
 
     if (!account?.name) {
@@ -77,8 +66,7 @@ export async function GET(request: Request) {
     }
 
     const googleAccountName: string = account.name; // e.g., "accounts/1160695535239926..."
-    const businessDisplayName: string =
-      account.accountName || "Client Business";
+    const businessDisplayName: string = account.accountName || "Client Business";
 
     // 3. Register your Google Cloud Pub/Sub Topic for Review Notifications
     if (process.env.GCP_PROJECT_ID && process.env.PUBSUB_TOPIC_NAME) {
@@ -106,16 +94,7 @@ export async function GET(request: Request) {
       }
     }
 
-    // 4. Find a valid user_id (prevents NOT NULL foreign key errors)
-    let resolvedUserId =
-      stateParam && !isNaN(Number(stateParam)) ? Number(stateParam) : null;
-    if (!resolvedUserId) {
-      const usersList = await sql`SELECT id FROM users ORDER BY id ASC LIMIT 1`;
-      const firstUser = usersList.at(0);
-      resolvedUserId = firstUser?.id || 1;
-    }
-
-    // 5. Upsert Client safely
+    // 4. Upsert Client safely (without user_id)
     const existingClients = await sql`
       SELECT id FROM clients
       WHERE google_account_id = ${googleAccountName}
@@ -138,14 +117,12 @@ export async function GET(request: Request) {
     } else {
       const insertedClients = await sql`
         INSERT INTO clients (
-          user_id,
           client_name,
           google_account_id,
           refresh_token,
           is_active
         )
         VALUES (
-          ${resolvedUserId},
           ${businessDisplayName},
           ${googleAccountName},
           ${refreshToken || null},
@@ -156,7 +133,7 @@ export async function GET(request: Request) {
       clientId = insertedClients.at(0)!.id;
     }
 
-    // 6. Fetch all locations (branches) under this Google Business account
+    // 5. Fetch all locations (branches) under this Google Business account
     const locationsUrl = `https://${INFO_HOST}/v1/${googleAccountName}/locations?readMask=name,title`;
     const locationsRes = await fetch(locationsUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -164,9 +141,7 @@ export async function GET(request: Request) {
 
     if (locationsRes.ok) {
       const locationsData = await locationsRes.json();
-      const locations = Array.isArray(locationsData.locations)
-        ? locationsData.locations
-        : [];
+      const locations = Array.isArray(locationsData.locations) ? locationsData.locations : [];
 
       for (const loc of locations) {
         const fullLocationId = loc.name.startsWith("accounts/")
@@ -211,16 +186,14 @@ export async function GET(request: Request) {
       console.error("Failed to fetch locations:", await locationsRes.text());
     }
 
-    // 7. Redirect back to your branches page
-    return NextResponse.redirect(
-      new URL("/branches?connected=true", request.url)
-    );
-  } catch (error) {
+    // 6. Redirect back to your branches page
+    return NextResponse.redirect(new URL("/branches?connected=true", request.url));
+  } catch (error: any) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(
       {
         error: "Failed to complete Google Business Profile sync",
-        details: error|| String(error),
+        details: error?.message || String(error),
       },
       { status: 500 }
     );
