@@ -132,12 +132,9 @@ export async function GET(request: any) {
       });
     }
 
-    // return NextResponse.json({
-    //   success: true,
-    //   message: "All client accounts and branches synced successfully.",
-    //   syncedSummary,
-    // });
+  
     return NextResponse.redirect(new URL('/?sync=success', baseUrl));
+    
   } catch (error: any) {
     console.error("OAuth Sync Error:", error);
     return NextResponse.json(

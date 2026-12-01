@@ -21,6 +21,10 @@ function formatWhatsAppNumber(phone: string): string {
     return digits;
 };
 
+export async function getBranches() {
+    return await sql`SELECT * FROM client_branches`;
+}
+
 export async function getPhoneNumbers() {
     return await sql`SELECT * FROM alert_recipients`
 }

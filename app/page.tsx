@@ -23,10 +23,8 @@ import {Suspense} from "react";
 import SummaryCard from "./components/sumaryCard";
 import DataTable from "./components/DataTable";
 import AddPopupServerWrapper from "./components/AddPopupServerWrapper";
-import {getPhoneNumbers} from "./components/DataHandling";
+import {getPhoneNumbers, getBranches} from "./components/DataHandling";
 import sql from "@/lib/db";
-
-const branches = ["Head Office", "Kochi Branch", "Kozhikode Branch", "Thiruvananthapuram Branch", "Bengaluru Branch"];
 
 type PageProps = {
     searchParams: Promise<{[key: string]: string | string[] | undefined}>;
@@ -36,6 +34,15 @@ async function AlertRecipientsList() {
     const rows = [...result];
     return <DataTable tableData={rows} tableType="phoneno" />;
 }
+
+async function getBranch() {
+    const result = await getBranches();
+    const rows = [...result];
+    return rows;
+}
+
+const branches = await getBranch();
+
 export default async function Home({searchParams}: PageProps) {
     return (
         <>
@@ -83,9 +90,9 @@ export default async function Home({searchParams}: PageProps) {
                 >
                     <option value="All">All Branches</option>
 
-                    {branches.map((branch) => (
-                        <option key={branch} value={branch}>
-                            {branch}
+                    {branches?.map((branch:any) => (
+                        <option key={branch.id} value={branch.id}>
+                            {branch.name}
                         </option>
                     ))}
                 </select>
