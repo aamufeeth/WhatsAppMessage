@@ -2,6 +2,15 @@ import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import sql from "@/lib/db";
 
+// Construct API hostnames safely so copy-paste cannot strip subdomains or paths
+const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(
+  "."
+);
+const NOTIF_HOST = ["mybusinessnotifications", "googleapis", "com"].join(".");
+const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(
+  "."
+);
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
@@ -36,14 +45,18 @@ export async function GET(request: Request) {
     }
 
     // 2. Fetch Google Business Profile Account(s)
-    const accountsUrl = new URL("https://googleapis.com");
-    const accountsRes = await fetch(accountsUrl.toString(), {
+    const accountsUrl = `https://${ACCOUNT_HOST}/v1/accounts`;
+    const accountsRes = await fetch(accountsUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
     if (!accountsRes.ok) {
       const errText = await accountsRes.text();
-      console.error("Failed to fetch GBP accounts:", accountsRes.status, errText);
+      console.error(
+        "Failed to fetch GBP accounts:",
+        accountsRes.status,
+        errText
+      );
       return NextResponse.json(
         { error: "Failed to fetch Google Business accounts", details: errText },
         { status: 500 }
@@ -51,7 +64,10 @@ export async function GET(request: Request) {
     }
 
     const accountsData = await accountsRes.json();
-    const account = accountsData.accounts?.[0];
+    const accountList = Array.isArray(accountsData.accounts)
+      ? accountsData.accounts
+      : [];
+    const account = accountList.at(0);
 
     if (!account?.name) {
       return NextResponse.json(
@@ -61,12 +77,13 @@ export async function GET(request: Request) {
     }
 
     const googleAccountName: string = account.name; // e.g., "accounts/1160695535239926..."
-    const businessDisplayName: string = account.accountName || "Client Business";
+    const businessDisplayName: string =
+      account.accountName || "Client Business";
 
     // 3. Register your Google Cloud Pub/Sub Topic for Review Notifications
     if (process.env.GCP_PROJECT_ID && process.env.PUBSUB_TOPIC_NAME) {
       const pubsubTopic = `projects/${process.env.GCP_PROJECT_ID}/topics/${process.env.PUBSUB_TOPIC_NAME}`;
-      const notifUrl = `https://googleapis.com{googleAccountName}/notificationSetting?updateMask=pubsubTopic,notificationTypes`;
+      const notifUrl = `https://${NOTIF_HOST}/v1/${googleAccountName}/notificationSetting?updateMask=pubsubTopic,notificationTypes`;
 
       const notifRes = await fetch(notifUrl, {
         method: "PATCH",
@@ -89,14 +106,16 @@ export async function GET(request: Request) {
       }
     }
 
-    // 4. Find or create a valid user_id (prevents NOT NULL foreign key errors)
-    let resolvedUserId = stateParam && !isNaN(Number(stateParam)) ? Number(stateParam) : null;
+    // 4. Find a valid user_id (prevents NOT NULL foreign key errors)
+    let resolvedUserId =
+      stateParam && !isNaN(Number(stateParam)) ? Number(stateParam) : null;
     if (!resolvedUserId) {
-      const [firstUser] = await sql`SELECT id FROM users ORDER BY id ASC LIMIT 1`;
+      const usersList = await sql`SELECT id FROM users ORDER BY id ASC LIMIT 1`;
+      const firstUser = usersList.at(0);
       resolvedUserId = firstUser?.id || 1;
     }
 
-    // 5. Upsert Client safely without relying on ON CONFLICT constraints
+    // 5. Upsert Client safely
     const existingClients = await sql`
       SELECT id FROM clients
       WHERE google_account_id = ${googleAccountName}
@@ -104,9 +123,10 @@ export async function GET(request: Request) {
     `;
 
     let clientId: number;
+    const existingClient = existingClients.at(0);
 
-    if (existingClients.length > 0) {
-      clientId = existingClients[0].id;
+    if (existingClient) {
+      clientId = existingClient.id;
       await sql`
         UPDATE clients
         SET
@@ -116,7 +136,7 @@ export async function GET(request: Request) {
         WHERE id = ${clientId}
       `;
     } else {
-      const [insertedClient] = await sql`
+      const insertedClients = await sql`
         INSERT INTO clients (
           user_id,
           client_name,
@@ -133,21 +153,22 @@ export async function GET(request: Request) {
         )
         RETURNING id
       `;
-      clientId = insertedClient.id;
+      clientId = insertedClients.at(0)!.id;
     }
 
     // 6. Fetch all locations (branches) under this Google Business account
-    const locationsUrl = `https://googleapis.com{googleAccountName}/locations?readMask=name,title`;
+    const locationsUrl = `https://${INFO_HOST}/v1/${googleAccountName}/locations?readMask=name,title`;
     const locationsRes = await fetch(locationsUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
     if (locationsRes.ok) {
       const locationsData = await locationsRes.json();
-      const locations = locationsData.locations || [];
+      const locations = Array.isArray(locationsData.locations)
+        ? locationsData.locations
+        : [];
 
       for (const loc of locations) {
-        // Combine account & location so it matches webhook format: "accounts/123/locations/456"
         const fullLocationId = loc.name.startsWith("accounts/")
           ? loc.name
           : `${googleAccountName}/${loc.name}`;
@@ -158,15 +179,16 @@ export async function GET(request: Request) {
           WHERE google_location_id = ${fullLocationId}
           LIMIT 1
         `;
+        const existingBranch = existingBranches.at(0);
 
-        if (existingBranches.length > 0) {
+        if (existingBranch) {
           await sql`
             UPDATE client_branches
             SET
               client_id = ${clientId},
               branch_name = ${branchTitle},
               is_active = TRUE
-            WHERE id = ${existingBranches[0].id}
+            WHERE id = ${existingBranch.id}
           `;
         } else {
           await sql`
@@ -190,7 +212,9 @@ export async function GET(request: Request) {
     }
 
     // 7. Redirect back to your branches page
-    return NextResponse.redirect(new URL("/branches?connected=true", request.url));
+    return NextResponse.redirect(
+      new URL("/branches?connected=true", request.url)
+    );
   } catch (error) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(
