@@ -56,7 +56,7 @@ export async function GET(request:any) {
       // Upsert parent record into `clients`
       const [savedClient] = await sql`
         INSERT INTO clients (business_name, google_account_id, refresh_token, is_active)
-        VALUES (${businessName}, ${googleAccountId}, ${tokens.refresh_token}, TRUE)
+        VALUES (${businessName}, ${googleAccountId}, ${tokens.refresh_token}, false)
         ON CONFLICT (google_account_id) 
         DO UPDATE SET 
           refresh_token = EXCLUDED.refresh_token,
