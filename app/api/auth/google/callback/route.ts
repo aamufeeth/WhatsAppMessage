@@ -4,6 +4,7 @@ import sql from "@/lib/db";
 
 export async function GET(request: any) {
   const { searchParams } = new URL(request.url);
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || request.url;
   const code = searchParams.get("code");
 
   if (!code) {
@@ -131,11 +132,12 @@ export async function GET(request: any) {
       });
     }
 
-    return NextResponse.json({
-      success: true,
-      message: "All client accounts and branches synced successfully.",
-      syncedSummary,
-    });
+    // return NextResponse.json({
+    //   success: true,
+    //   message: "All client accounts and branches synced successfully.",
+    //   syncedSummary,
+    // });
+    return NextResponse.redirect(new URL('/?sync=success', baseUrl));
   } catch (error: any) {
     console.error("OAuth Sync Error:", error);
     return NextResponse.json(
