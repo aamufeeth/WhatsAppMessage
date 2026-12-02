@@ -260,3 +260,27 @@ async function sendDirectWhatsAppAlerts({
     }
   }
 }
+export async function GET() {
+  try {
+    const [client] = await sql`
+      SELECT refresh_token FROM clients WHERE is_active = TRUE LIMIT 1
+    `;
+    const oauth2Client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      process.env.GOOGLE_REDIRECT_URI
+    );
+    oauth2Client.setCredentials({ refresh_token: client.refresh_token });
+    const { token: accessToken } = await oauth2Client.getAccessToken();
+
+    // Fetch reviews for Delicia Restaurant (branch_id 18)
+    const res = await fetch(
+      `https://${REVIEWS_HOST}/v4/accounts/116069553523992003174/locations/11723556114399760846/reviews`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.status });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
