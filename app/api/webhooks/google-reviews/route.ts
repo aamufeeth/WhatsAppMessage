@@ -275,7 +275,7 @@ export async function GET() {
 
     // Fetch reviews for Delicia Restaurant (branch_id 18)
     const res = await fetch(
-      `https://${REVIEWS_HOST}/v4/accounts/116069553523992003174/locations/11723556114399760846/reviews`,
+      `https://${REVIEWS_HOST}/v4/accounts/116069553523992003174/locations/5345984249731330050/reviews`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
     const data = await res.json();
