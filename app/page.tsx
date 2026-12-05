@@ -67,7 +67,7 @@ export default async function Home({searchParams}: PageProps) {
 
                 <Link
                     href="?modal=open"
-                    className="bg-[var(--brand)] hover:var(--brand)-100 text-white px-5 py-2.5 rounded-lg flex items-center gap-2 text-sm"
+                    className="bg-[var(--brand, #6a0004)] hover:var(--brand)-100 text-white px-5 py-2.5 rounded-lg flex items-center gap-2 text-sm"
                 >
                     <Plus size={18} />
                     Add Phone
