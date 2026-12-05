@@ -19,14 +19,14 @@ function formatWhatsAppNumber(phone: string): string {
         return `91${digits.slice(1)}`;
     }
     return digits;
-};
+}
 
 export async function getBranches() {
     return await sql`SELECT * FROM client_branches`;
 }
 
 export async function getPhoneNumbers() {
-    return await sql`SELECT * FROM alert_recipients`
+    return await sql`SELECT * FROM alert_recipients`;
 }
 
 export async function SaveData(prevState: ActionState, formData: FormData): Promise<ActionState> {
@@ -46,7 +46,8 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
       INSERT INTO alert_recipients (client_id, recipient_name, phone_number, is_enabled, branch_id)
       VALUES (1, ${manager}, ${phone}, true, ${branch})
     `;
-
+        revalidatePath("/");
+        redirect("/");
         return {success: true, message: "Manager saved successfully."};
         // console.log({ success: true, message: 'Manager saved successfully.' });
     } catch (error: any) {
@@ -54,8 +55,6 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
         return {success: false, message: "Failed to save manager. Check that the branch code exists."};
         //console.log({ success: false, message: 'Failed to save manager. Check that the branch code exists.' });
     }
-    revalidatePath("/");
-    redirect("/");
 }
 
 export async function DeleteItem(id: number): Promise<void> {
@@ -69,11 +68,9 @@ export async function DeleteItem(id: number): Promise<void> {
     }
 
     revalidatePath("/");
-    redirect("/");
 }
 
 export async function getMssageCount() {
-  const result = await sql`SELECT COUNT(*)::int AS count FROM sent_alerts`;
-  return result[0]?.count ?? 0;
+    const result = await sql`SELECT COUNT(*)::int AS count FROM sent_alerts`;
+    return result[0]?.count ?? 0;
 }
-
