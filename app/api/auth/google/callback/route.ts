@@ -229,7 +229,7 @@ export async function GET(request: Request) {
 
     // 6. Redirect back to your branches page
     return NextResponse.redirect(
-      new URL("/branches?connected=true", request.url)
+      new URL("/", request.url)
     );
   } catch (error: any) {
     console.error("Google OAuth Callback Error:", error);
