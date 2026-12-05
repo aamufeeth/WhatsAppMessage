@@ -67,7 +67,7 @@ export default async function Home({searchParams}: PageProps) {
 
                 <Link
                     href="?modal=open"
-                    className="bg-[var(--brand, #6a0004)] hover:var(--brand)-100 text-white px-5 py-2.5 rounded-lg flex items-center gap-2 text-sm"
+                    className="bg-[var(--brand,#6a0004)] hover:opacity-90 text-white px-5 py-2.5 rounded-lg flex items-center gap-2 text-sm"
                 >
                     <Plus size={18} />
                     Add Phone
@@ -76,7 +76,12 @@ export default async function Home({searchParams}: PageProps) {
 
             {/* SUMMARY CARDS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <SummaryCard title="Total Phone Numbers" value={phoneCount} icon={<Phone color={color} size={22} />} color={color} />
+                <SummaryCard
+                    title="Total Phone Numbers"
+                    value={phoneCount}
+                    icon={<Phone color={color} size={22} />}
+                    color={color}
+                />
 
                 <SummaryCard
                     title="Total 1 Star Review Alerts"
@@ -85,7 +90,12 @@ export default async function Home({searchParams}: PageProps) {
                     color={color}
                 />
 
-                <SummaryCard title="Total Branches" value={branchCount} icon={<Building2 color={color} size={22} />} color={color} />
+                <SummaryCard
+                    title="Total Branches"
+                    value={branchCount}
+                    icon={<Building2 color={color} size={22} />}
+                    color={color}
+                />
             </div>
 
             {/* SEARCH AND FILTER */}
