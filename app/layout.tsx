@@ -39,18 +39,19 @@ export const metadata: Metadata = {
 
 export default function RootLayout({children}: LayoutProps<"/">) {
     const menuItems: any = [
-        {name: "Home", icon: LayoutDashboard},
-        {name: "Branches", icon: Building2},
+        {name: "Dashboard", icon: LayoutDashboard},
+        // {name: "Branches", icon: Building2},
         // {name: "PhoneDirectory", icon: Phone},
         // {name: "Settings", icon: Settings},
     ];
+    const color: string ='#6a0004'
     return (
         <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
             <body className="min-h-full flex flex-col">
                 <div className="min-h-screen bg-gray-100 text-gray-800">
-                    <Header />
+                    <Header color={color} />
                     <div className="flex">
-                        <Nav NavItems={menuItems} />
+                        <Nav NavItems={menuItems} color={color} />
                         <main className="flex-1 min-w-0 p-6">{children}</main>
                     </div>
                 </div>

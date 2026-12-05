@@ -7,9 +7,11 @@ type SearchParamsPromise = Promise<{ [key: string]: string | string[] | undefine
 export default async function AddPopupServerWrapper({
     searchParams,
     branches,
+    color
 }: {
     searchParams: SearchParamsPromise;
-    branches: any[]; // use your actual Branch[] type
+    branches: any[];
+    color: string // use your actual Branch[] type
 }) {
     const resolvedSearchParams = await searchParams;
     const isModalOpen = resolvedSearchParams.modal === 'open';
@@ -17,5 +19,5 @@ export default async function AddPopupServerWrapper({
     if (!isModalOpen) return null;
 
     // Renders your existing Client Component!
-    return <AddPopup branches={branches} />;
+    return <AddPopup branches={branches} color={color} />;
 }

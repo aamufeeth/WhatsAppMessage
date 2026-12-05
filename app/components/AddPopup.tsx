@@ -8,9 +8,10 @@ import {X} from "lucide-react";
 
 type ModalHandlerProps = {
     branches: string[];
+    color:string
 };
 
-export default function AddPopup({branches}: ModalHandlerProps) {
+export default function AddPopup({branches, color}: ModalHandlerProps) {
     let editingId = 0;
     let error = null;
     const router = useRouter();
@@ -20,11 +21,15 @@ export default function AddPopup({branches}: ModalHandlerProps) {
         router.back();
         setTimeout(() => {
             router.refresh();
-        }, 100);
+        }, 500);
     };
 
+   
+
+    
+
     return (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <div style={{ "--brand": color } as React.CSSProperties} className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
             <div className="bg-white rounded-xl w-full max-w-xl shadow-xl">
                 <div className="p-5 border-b flex justify-between items-center">
                     <div>
@@ -42,19 +47,19 @@ export default function AddPopup({branches}: ModalHandlerProps) {
                 <form action={formAction}>
                     <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                         <FormField label="Phone Number *">
-                            <input name="phone" placeholder="+91 XXXXX XXXXX" className="input-field" />
+                            <input name="phone" placeholder="+91 XXXXX XXXXX" className="input-field border border-[var(--brand)] rounded-lg p-2 min-w-[250px] border-2" />
                         </FormField>
 
                         <FormField label="Manager Name *">
-                            <input name="manager" placeholder="Enter owner name" className="input-field" />
+                            <input name="manager" placeholder="Enter owner name" className="input-field border border-[var(--brand)] rounded-lg p-2 min-w-[250px] border-2" />
                         </FormField>
 
                         <FormField label="Email Address">
-                            <input type="email" name="email" placeholder="owner@company.com" className="input-field" />
+                            <input type="email" name="email" placeholder="owner@company.com" className="input-field border border-[var(--brand)] rounded-lg p-2 min-w-[250px] border-2" />
                         </FormField>
 
                         <FormField label="Assign Branch Office *">
-                            <select className="input-field bg-white" name="branch">
+                            <select className="input-field border border-[var(--brand)] rounded-lg p-2 min-w-[250px] border-2" name="branch">
                                 {branches.map((branch:any) => (
                                     <option key={branch.id} value={branch.id}>
                                         {branch.branch_name}
@@ -71,7 +76,7 @@ export default function AddPopup({branches}: ModalHandlerProps) {
 
                         <button
                             onClick={() => goBack()}
-                            className="px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-sm"
+                            className="px-5 py-2 bg-[var(--brand)] hover:bg-[var(--brand)] text-white rounded-lg text-sm"
                         >
                             Save Details
                         </button>

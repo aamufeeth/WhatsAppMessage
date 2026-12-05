@@ -71,3 +71,9 @@ export async function DeleteItem(id: number): Promise<void> {
     revalidatePath("/");
     redirect("/");
 }
+
+export async function getMssageCount() {
+  const result = await sql`SELECT COUNT(*)::int AS count FROM sent_alerts`;
+  return result[0]?.count ?? 0;
+}
+
