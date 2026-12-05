@@ -66,11 +66,17 @@ export async function GET(request: Request) {
     const accountList = Array.isArray(accountsData.accounts)
       ? accountsData.accounts
       : [];
-    const account = accountList.at(0);
+    const ownedAccounts = accountList.filter(
+      (acc: any) =>
+        acc.type === "PERSONAL" ||
+        acc.role === "PRIMARY_OWNER" ||
+        acc.role === "OWNER"
+    );
+    const account = ownedAccounts.at(0);
 
     if (!account?.name) {
       return NextResponse.json(
-        { error: "No Google Business Profile account found for this user" },
+        { error: "No owned Google Business Profile account found (only manager accounts detected)" },
         { status: 404 }
       );
     }
@@ -145,7 +151,7 @@ export async function GET(request: Request) {
     }
 
     // 5. Fetch all locations (branches) under this Google Business account
-    const locationsUrl = `https://${INFO_HOST}/v1/${googleAccountName}/locations?readMask=name,title`;
+    const locationsUrl = `https://${INFO_HOST}/v1/${googleAccountName}/locations?readMask=name,title,metadata`;
     const locationsRes = await fetch(locationsUrl, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
@@ -157,6 +163,25 @@ export async function GET(request: Request) {
         : [];
 
       for (const loc of locations) {
+        const adminsUrl = `https://${ACCOUNT_HOST}/v1/${loc.name}/admins`;
+        const adminsRes = await fetch(adminsUrl, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+
+        if (adminsRes.ok) {
+          const adminsData = await adminsRes.json();
+          const admins = Array.isArray(adminsData.admins)
+            ? adminsData.admins
+            : [];
+          const isOwner = admins.some(
+            (admin: any) =>
+              admin.account === googleAccountName &&
+              (admin.role === "PRIMARY_OWNER" || admin.role === "OWNER")
+          );
+
+          // Skip locations where this account is only a MANAGER or SITE_MANAGER
+          if (!isOwner) continue;
+        }
         const fullLocationId = loc.name.startsWith("accounts/")
           ? loc.name
           : `${googleAccountName}/${loc.name}`;
