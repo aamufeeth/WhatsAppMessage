@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
+import { revalidatePath } from "next/cache";
 import sql from "@/lib/db";
 
 // Construct API hostnames safely so copy-paste cannot strip subdomains or paths
@@ -235,15 +236,23 @@ async function sendDirectWhatsAppAlerts({
     if (response.ok) {
       const metaMessageId = data.messages?.at(0)?.id || null;
       await sql`
-        INSERT INTO sent_alerts (
-          client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
-        )
-        VALUES (
-          ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
-        ratingValue
-      )}, ${reviewText}, ${sanitizedPhone}, ${metaMessageId}, 'sent'
-        )
-      `;
+  INSERT INTO sent_alerts (
+    client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
+  )
+  VALUES (
+    ${clientId},
+    ${branchId ?? null},
+    ${reviewId},
+    ${reviewerName ?? null},
+    ${ratingValue != null ? Number(ratingValue) : null},
+    ${reviewText ?? null},
+    ${sanitizedPhone},
+    ${metaMessageId ?? null},
+    'sent'
+  )
+`;
+
+      revalidatePath("/");
     } else {
       const errorMsg = data.error?.message || "Unknown Meta API error";
       console.error("Meta WhatsApp API error:", errorMsg, data);
