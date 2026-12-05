@@ -68,6 +68,7 @@ export async function DeleteItem(id: number): Promise<void> {
     }
 
     revalidatePath("/");
+    redirect("/");
 }
 
 export async function getMssageCount() {
