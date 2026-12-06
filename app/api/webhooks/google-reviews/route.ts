@@ -26,7 +26,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Decode Pub/Sub Base64 payload (supports both JSON objects and raw strings)
+    // 1. Decode Pub/Sub Base64 payload
     const decodedString = Buffer.from(body.message.data, "base64")
       .toString("utf-8")
       .trim();
@@ -51,9 +51,12 @@ export async function POST(request: Request) {
       );
     }
 
-    // Extract location path: "accounts/{accountId}/locations/{locationId}"
+    // Extract "accounts/{accountId}/locations/{locationId}" AND short "locations/{locationId}"
     const parts = fullReviewName.split("/reviews/");
     const fullLocationName = parts.at(0) || "";
+    const shortLocationName = fullLocationName.includes("/locations/")
+      ? `locations/${fullLocationName.split("/locations/")[1]}`
+      : fullLocationName;
     const reviewId = parts.at(1) || fullReviewName;
 
     // 2. Prevent duplicate alerts if Pub/Sub retries
@@ -69,7 +72,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Look up active branch, client_id, and refresh_token
+    // 3. Look up active branch (matches both "accounts/.../locations/..." and "locations/...")
     const branchRows = await sql`
       SELECT 
         cb.id AS branch_id,
@@ -78,7 +81,11 @@ export async function POST(request: Request) {
         c.refresh_token
       FROM client_branches cb
       JOIN clients c ON cb.client_id = c.id
-      WHERE cb.google_location_id = ${fullLocationName}
+      WHERE (
+          cb.google_location_id = ${fullLocationName}
+          OR cb.google_location_id = ${shortLocationName}
+          OR cb.google_location_id LIKE ${"%" + shortLocationName}
+        )
         AND cb.is_active = TRUE
         AND c.is_active = TRUE
       LIMIT 1
@@ -142,17 +149,18 @@ export async function POST(request: Request) {
       );
       return NextResponse.json(
         { error: "Failed to fetch review" },
-        { status: 200 }
+        { status: 500 }
       );
     }
 
     const review = await reviewRes.json();
     const numericRating = STAR_RATING_MAP[review.starRating] || "0";
+    console.log("Fetched review rating:", review.starRating, "->", numericRating);
 
     // 6. Trigger WhatsApp alerts only for low ratings (1 or 2 stars)
     if (numericRating === "1" || numericRating === "2") {
       const reviewerName = review.reviewer?.displayName || "Anonymous Customer";
-      const cleanComment = (review.comment || "No written comment provided.")
+      const cleanComment = (review.comment || "(No comment provided)")
         .replace(/[\r\n\t]+/g, " ")
         .trim();
 
@@ -173,7 +181,7 @@ export async function POST(request: Request) {
     console.error("Webhook processing error:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 200 }
+      { status: 500 }
     );
   }
 }
