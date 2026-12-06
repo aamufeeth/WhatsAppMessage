@@ -199,8 +199,24 @@ async function sendDirectWhatsAppAlerts({
 }) {
   const whatsappUrl = `https://${GRAPH_HOST}/v21.0/${process.env.META_PHONE_NUMBER_ID}/messages`;
 
+  // Sanitize parameters for Meta Template rules (no empty strings, no newlines/tabs, max 1024 chars)
+  const safeParam1 = `${branchLabel || "Branch"} - ${reviewerName || "Customer"}`
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 1000);
+
+  const safeRating = String(ratingValue || "1").trim();
+
+  const safeReviewText = (reviewText || "(No comment provided)")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, 1000);
+
   for (const phone of phoneList) {
     const sanitizedPhone = phone.replace(/[^\d]/g, "");
+    if (!sanitizedPhone) continue;
 
     const payload = {
       messaging_product: "whatsapp",
@@ -208,85 +224,155 @@ async function sendDirectWhatsAppAlerts({
       type: "template",
       template: {
         name: "low_rating_alert",
-        language: { code: "en" },
+        language: { code: "en" }, // Verify in Meta Manager if this is "en" or "en_US"
         components: [
           {
             type: "body",
             parameters: [
-              { type: "text", text: `${branchLabel} - ${reviewerName}` },
-              { type: "text", text: ratingValue },
-              { type: "text", text: reviewText },
+              { type: "text", text: safeParam1 },
+              { type: "text", text: safeRating },
+              { type: "text", text: safeReviewText },
             ],
           },
         ],
       },
     };
 
-    const response = await fetch(whatsappUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
+    try {
+      const response = await fetch(whatsappUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
 
-    const data = await response.json();
+      const data = await response.json();
 
-    if (response.ok) {
-      const metaMessageId = data.messages?.at(0)?.id || null;
-      await sql`
-  INSERT INTO sent_alerts (
-    client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
-  )
-  VALUES (
-    ${clientId},
-    ${branchId ?? null},
-    ${reviewId},
-    ${reviewerName ?? null},
-    ${ratingValue != null ? Number(ratingValue) : null},
-    ${reviewText ?? null},
-    ${sanitizedPhone},
-    ${metaMessageId ?? null},
-    'sent'
-  )
-`;
+      if (response.ok) {
+        const metaMessageId = data.messages?.at(0)?.id || null;
+        await sql`
+          INSERT INTO sent_alerts (
+            client_id,
+            branch_id,
+            google_review_id,
+            reviewer_name,
+            rating,
+            review_comment,
+            recipient_phone,
+            meta_message_id,
+            status
+          )
+          VALUES (
+            ${clientId},
+            ${branchId ?? null},
+            ${reviewId},
+            ${reviewerName ?? null},
+            ${ratingValue != null ? Number(ratingValue) : null},
+            ${reviewText ?? null},
+            ${sanitizedPhone},
+            ${metaMessageId},
+            'sent'
+          )
+        `;
 
-      revalidatePath("/");
-    } else {
-      const errorMsg = data.error?.message || "Unknown Meta API error";
-      console.error("Meta WhatsApp API error:", errorMsg, data);
+        revalidatePath("/");
+      } else {
+        const errorMsg = data.error?.message || "Unknown Meta API error";
+        console.error("Meta WhatsApp API error:", errorMsg, data);
+        await sql`
+          INSERT INTO sent_alerts (
+            client_id,
+            branch_id,
+            google_review_id,
+            reviewer_name,
+            rating,
+            review_comment,
+            recipient_phone,
+            status,
+            error_message
+          )
+          VALUES (
+            ${clientId},
+            ${branchId ?? null},
+            ${reviewId},
+            ${reviewerName ?? null},
+            ${ratingValue != null ? Number(ratingValue) : null},
+            ${reviewText ?? null},
+            ${sanitizedPhone},
+            'failed',
+            ${errorMsg}
+          )
+        `;
+      }
+    } catch (err: any) {
+      console.error("Network/DB error sending WhatsApp alert:", err);
       await sql`
         INSERT INTO sent_alerts (
-          client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, status, error_message
+          client_id,
+          branch_id,
+          google_review_id,
+          reviewer_name,
+          rating,
+          review_comment,
+          recipient_phone,
+          status,
+          error_message
         )
         VALUES (
-          ${clientId}, ${branchId}, ${reviewId}, ${reviewerName}, ${Number(
-        ratingValue
-      )}, ${reviewText}, ${sanitizedPhone}, 'failed', ${errorMsg}
+          ${clientId},
+          ${branchId ?? null},
+          ${reviewId},
+          ${reviewerName ?? null},
+          ${ratingValue != null ? Number(ratingValue) : null},
+          ${reviewText ?? null},
+          ${sanitizedPhone},
+          'failed',
+          ${err?.message || String(err)}
         )
       `;
     }
   }
 }
+
 export async function GET() {
   try {
-    const [client] = await sql`
-      SELECT refresh_token FROM clients WHERE is_active = TRUE LIMIT 1
+    // 1. Fetch the exact location ID and its matching client refresh_token
+    const [branch] = await sql`
+      SELECT 
+        cb.google_location_id,
+        c.refresh_token
+      FROM client_branches cb
+      JOIN clients c ON cb.client_id = c.id
+      WHERE cb.is_active = TRUE
+        AND c.is_active = TRUE
+      ORDER BY cb.id DESC
+      LIMIT 1
     `;
+
+    if (!branch?.google_location_id || !branch?.refresh_token) {
+      return NextResponse.json(
+        { error: "No active branch or refresh token found in database" },
+        { status: 404 }
+      );
+    }
+
+    // 2. Get fresh Google Access Token
     const oauth2Client = new google.auth.OAuth2(
       process.env.GOOGLE_CLIENT_ID,
       process.env.GOOGLE_CLIENT_SECRET,
       process.env.GOOGLE_REDIRECT_URI
     );
-    oauth2Client.setCredentials({ refresh_token: client.refresh_token });
+    oauth2Client.setCredentials({ refresh_token: branch.refresh_token });
     const { token: accessToken } = await oauth2Client.getAccessToken();
 
-    // Fetch reviews for Delicia Restaurant (branch_id 18)
+    // 3. Call Reviews API using the exact stored google_location_id
     const res = await fetch(
-      `https://${REVIEWS_HOST}/v4/accounts/116069553523992003174/locations/5345984249731330050/reviews`,
+      `https://${REVIEWS_HOST}/v4/${branch.google_location_id}/reviews`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
+
     const data = await res.json();
     return NextResponse.json(data, { status: res.status });
   } catch (err: any) {
