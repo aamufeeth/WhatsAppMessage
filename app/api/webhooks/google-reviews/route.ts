@@ -377,7 +377,7 @@ export async function GET() {
 
     // 3. Call Reviews API using the exact stored google_location_id
     const res = await fetch(
-      `https://${REVIEWS_HOST}/v4/${branch.google_location_id}/reviews`,
+      `https://${REVIEWS_HOST}/v4/accounts/109552095507652742956/locations/14392651723103790975/reviews`,
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
 
