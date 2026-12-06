@@ -53,6 +53,9 @@ const branches = await getBranch();
 
 const color: string = "#6a0004";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export default async function Home({searchParams}: PageProps) {
     return (
         <>
