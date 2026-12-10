@@ -15,5 +15,10 @@
     "NEXT_PUBLIC_SUPABASE_URL": "https://hlboejjvgneirrwddrtz.supabase.co",
     "APP_URL": "https://workers.dev",
     "GOOGLE_REDIRECT_URI": "https://workers.dev/api/auth/google/callback"
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *" // Example: runs every 15 minutes (in UTC)
+    ]
   }
 }
