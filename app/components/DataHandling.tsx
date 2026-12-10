@@ -57,7 +57,7 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
         console.log({success: false, message: "All fields are required."});
     }
 
-    const url = new URL(process.env.DATABASE_URL!);
+    const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!);
 
     try {
         //   await sql`
