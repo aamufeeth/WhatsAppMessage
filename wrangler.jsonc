@@ -11,6 +11,16 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "routes": [
+    {
+      "pattern": "sherreview.live",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.sherreview.live",
+      "custom_domain": true
+    }
+  ],
   "vars": {
     "NEXT_PUBLIC_SUPABASE_URL": "https://hlboejjvgneirrwddrtz.supabase.co",
     "APP_URL": "https://sherreview.live",
