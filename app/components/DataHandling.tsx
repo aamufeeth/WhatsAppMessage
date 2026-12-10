@@ -22,15 +22,29 @@ function formatWhatsAppNumber(phone: string): string {
 }
 
 export async function getBranches() {
-    // return await sql`SELECT * FROM client_branches`;
-    const {data: rawBranches, error} = await supabase.from("client_branches").select("*");
-    return rawBranches;
+  const { data, error } = await supabase
+    .from("client_branches")
+    .select("*");
+
+  if (error) {
+    console.error("Failed to fetch branches:", error);
+    return [];
+  }
+
+  return data ?? [];
 }
 
 export async function getPhoneNumbers() {
-    // return await sql`SELECT * FROM alert_recipients`;
-    const {data: rawPhoneNumbers, error} = await supabase.from("alert_recipients").select("*");
-    return rawPhoneNumbers;
+  const { data, error } = await supabase
+    .from("alert_recipients")
+    .select("*");
+
+  if (error) {
+    console.error("Failed to fetch phone numbers:", error);
+    return [];
+  }
+
+  return data ?? [];
 }
 
 export async function SaveData(prevState: ActionState, formData: FormData): Promise<ActionState> {
