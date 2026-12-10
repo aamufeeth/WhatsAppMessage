@@ -23,8 +23,8 @@ async function DashboardContent({searchParams}: PageProps) {
         getMssageCount(),
     ]);
 
-    const phoneCount = phoneNumbers.length;
-    const branchCount = branches.length;
+    const phoneCount = phoneNumbers?.length;
+    const branchCount = branches?.length;
 
     return (
         <>
@@ -32,7 +32,7 @@ async function DashboardContent({searchParams}: PageProps) {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 <SummaryCard
                     title="Total Phone Numbers"
-                    value={phoneCount}
+                    value={phoneCount ?? 0}
                     icon={<Phone color={color} size={22} />}
                     color={color}
                 />
@@ -46,7 +46,7 @@ async function DashboardContent({searchParams}: PageProps) {
 
                 <SummaryCard
                     title="Total Branches"
-                    value={branchCount}
+                    value={branchCount ?? 0}
                     icon={<Building2 color={color} size={22} />}
                     color={color}
                 />
@@ -86,11 +86,11 @@ async function DashboardContent({searchParams}: PageProps) {
                 </div>
 
                 <div className="overflow-x-auto">
-                    <DataTable tableData={phoneNumbers} tableType="phoneno" />
+                    <DataTable tableData={phoneNumbers ?? []} tableType="phoneno" />
                 </div>
             </div>
 
-            <AddPopupServerWrapper searchParams={searchParams} branches={branches} color={color} />
+            <AddPopupServerWrapper searchParams={searchParams} branches={branches ?? []} color={color} />
         </>
     );
 }
