@@ -118,9 +118,9 @@ export default function Home({searchParams}: PageProps) {
                 </Link>
             </div>
 
-            <Suspense fallback={<p>Loading dashboard...</p>}>
+            {/* <Suspense fallback={<p>Loading dashboard...</p>}> */}
                 <DashboardContent searchParams={searchParams} />
-            </Suspense>
+            {/* </Suspense> */}
         </>
     );
 }
