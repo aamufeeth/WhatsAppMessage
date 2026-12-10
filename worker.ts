@@ -18,12 +18,15 @@ export default {
   },
 
   async scheduled(controller: CfScheduledController, env: Record<string, any>, ctx: CfExecutionContext) {
-    const cronRequest = new Request("https://workers.dev", {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${env.delicia_cron_2026_secret}`,
-      },
-    });
+    const cronRequest = new Request(
+      "https://workers.dev",
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${env.delicia_cron_2026_secret}`,
+        },
+      }
+    );
 
     ctx.waitUntil(openNextHandler.fetch(cronRequest, env, ctx));
   },
