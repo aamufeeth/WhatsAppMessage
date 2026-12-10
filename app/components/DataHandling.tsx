@@ -23,14 +23,14 @@ function formatWhatsAppNumber(phone: string): string {
 
 export async function getBranches() {
     // return await sql`SELECT * FROM client_branches`;
-    const {data: branches, error} = await supabase.from("client_branches").select("*");
-    return branches;
+    const {data: rawBranches, error} = await supabase.from("client_branches").select("*");
+    return rawBranches;
 }
 
 export async function getPhoneNumbers() {
     // return await sql`SELECT * FROM alert_recipients`;
-    const {data: phoneNumbers, error} = await supabase.from("alert_recipients").select("*");
-    return phoneNumbers;
+    const {data: rawPhoneNumbers, error} = await supabase.from("alert_recipients").select("*");
+    return rawPhoneNumbers;
 }
 
 export async function SaveData(prevState: ActionState, formData: FormData): Promise<ActionState> {
