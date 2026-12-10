@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
-import sql from "@/lib/db";
+import { supabase } from "@/lib/db";
 
 const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
 const GRAPH_HOST = ["graph", "facebook", "com"].join(".");
@@ -17,7 +17,8 @@ export async function GET(request: Request) {
   // Optional: Protect endpoint with a secret token
   const { searchParams } = new URL(request.url);
   const authHeader = request.headers.get("authorization");
-  const secret = searchParams.get("secret") || authHeader?.replace("Bearer ", "");
+  const secret =
+    searchParams.get("secret") || authHeader?.replace("Bearer ", "");
 
   if (process.env.CRON_SECRET && secret !== process.env.CRON_SECRET) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -25,33 +26,43 @@ export async function GET(request: Request) {
 
   try {
     // 1. Get all active branches with their client refresh_token
-    const branches = await sql`
-      SELECT 
-        cb.id AS branch_id,
-        cb.client_id,
-        cb.branch_name,
-        cb.google_location_id,
-        c.refresh_token
-      FROM client_branches cb
-      JOIN clients c ON cb.client_id = c.id
-      WHERE cb.is_active = TRUE
-        AND c.is_active = TRUE
-        AND c.refresh_token IS NOT NULL
-    `;
+    const { data: branches, error } = await supabase
+      .from("client_branches")
+      .select(
+        `
+    branch_id:id,
+    client_id,
+    branch_name,
+    google_location_id,
+    ...clients!inner (
+      refresh_token
+    )
+  `
+      )
+      .eq("is_active", true)
+      .eq("clients.is_active", true)
+      .not("clients.refresh_token", "is", null);
 
     let newlyAlertedCount = 0;
 
-    for (const branch of branches) {
+    for (const branch of branches ?? []) {
       // 2. Get enabled recipients for this branch
-      const recipients = await sql`
-        SELECT phone_number
-        FROM alert_recipients
-        WHERE branch_id = ${branch.branch_id}
-          AND is_enabled = TRUE
-      `;
-      if (recipients.length === 0) continue;
 
-      const phoneList = recipients.map((r) => r.phone_number);
+      // const recipients = await sql`
+      //   SELECT phone_number
+      //   FROM alert_recipients
+      //   WHERE branch_id = ${branch.branch_id}
+      //     AND is_enabled = TRUE
+      // `;
+      const { data: recipients, error } = await supabase
+        .from("alert_recipients")
+        .select("phone_number")
+        .eq("branch_id", branch.branch_id)
+        .eq("is_enabled", true);
+
+      if (recipients?.length === 0) continue;
+
+      const phoneList = recipients?.map((r) => r.phone_number);
 
       // 3. Get Google OAuth Access Token
       const oauth2Client = new google.auth.OAuth2(
@@ -69,7 +80,10 @@ export async function GET(request: Request) {
       });
 
       if (!res.ok) {
-        console.error(`Fallback fetch failed for branch ${branch.branch_id}:`, await res.text());
+        console.error(
+          `Fallback fetch failed for branch ${branch.branch_id}:`,
+          await res.text()
+        );
         continue;
       }
 
@@ -81,23 +95,35 @@ export async function GET(request: Request) {
         if (numericRating !== "1" && numericRating !== "2") continue;
 
         // Only process reviews updated in the last 24 hours (prevents alerting on old historical reviews)
-        const updateTime = new Date(review.updateTime || review.createTime).getTime();
+        const updateTime = new Date(
+          review.updateTime || review.createTime
+        ).getTime();
         const isRecent = Date.now() - updateTime < 24 * 60 * 60 * 1000;
         if (!isRecent) continue;
 
-        const reviewId = review.reviewId || review.name?.split("/reviews/").at(1);
+        const reviewId =
+          review.reviewId || review.name?.split("/reviews/").at(1);
         if (!reviewId) continue;
 
         // 5. Skip if Pub/Sub (or an earlier cron run) already sent this alert
-        const existing = await sql`
-          SELECT id FROM sent_alerts
-          WHERE google_review_id = ${reviewId} AND status = 'sent'
-          LIMIT 1
-        `;
-        if (existing.length > 0) continue;
+
+        // const existing = await sql`
+        //   SELECT id FROM sent_alerts
+        //   WHERE google_review_id = ${reviewId} AND status = 'sent'
+        //   LIMIT 1
+        // `;
+
+        const { data: existing, error } = await supabase
+          .from("sent_alerts")
+          .select("id")
+          .eq("google_review_id", reviewId)
+          .eq("status", "sent");
+
+        if (existing && existing?.length > 0) continue;
 
         // 6. Send WhatsApp Template Alert
-        const reviewerName = review.reviewer?.displayName || "Anonymous Customer";
+        const reviewerName =
+          review.reviewer?.displayName || "Anonymous Customer";
         const safeParam1 = `${branch.branch_name || "Branch"} - ${reviewerName}`
           .replace(/[\r\n\t]+/g, " ")
           .trim()
@@ -108,7 +134,7 @@ export async function GET(request: Request) {
           .trim()
           .slice(0, 1000);
 
-        for (const phone of phoneList) {
+        for (const phone of phoneList ?? []) {
           const sanitizedPhone = phone.replace(/[^\d]/g, "");
           if (!sanitizedPhone) continue;
 
@@ -146,16 +172,29 @@ export async function GET(request: Request) {
 
           if (whatsappRes.ok) {
             newlyAlertedCount++;
-            await sql`
-              INSERT INTO sent_alerts (
-                client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
-              )
-              VALUES (
-                ${branch.client_id}, ${branch.branch_id}, ${reviewId}, ${reviewerName},
-                ${Number(numericRating)}, ${safeReviewText}, ${sanitizedPhone},
-                ${whatsappData.messages?.at(0)?.id || null}, 'sent'
-              )
-            `;
+            // await sql`
+            //   INSERT INTO sent_alerts (
+            //     client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
+            //   )
+            //   VALUES (
+            //     ${branch.client_id}, ${
+            //   branch.branch_id
+            // }, ${reviewId}, ${reviewerName},
+            //     ${Number(numericRating)}, ${safeReviewText}, ${sanitizedPhone},
+            //     ${whatsappData.messages?.at(0)?.id || null}, 'sent'
+            //   )
+            // `;
+            const { error } = await supabase.from("sent_alerts").insert({
+              client_id: branch.client_id,
+              branch_id: branch.branch_id,
+              google_review_id: reviewId,
+              reviewer_name: reviewerName ?? null,
+              rating: Number(numericRating),
+              review_comment: safeReviewText,
+              recipient_phone: sanitizedPhone,
+              meta_message_id: whatsappData.messages?.at(0)?.id || null,
+              status: "sent",
+            });
           }
         }
       }
@@ -164,7 +203,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       newlyAlertedCount,
-      checkedBranches: branches.length,
+      checkedBranches: branches?.length,
     });
   } catch (error: any) {
     console.error("Cron fallback error:", error);

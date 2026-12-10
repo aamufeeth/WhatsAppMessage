@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
-import sql from "@/lib/db";
+import { supabase } from "@/lib/db";
 
 // Construct API hostnames safely so copy-paste cannot strip subdomains or paths
 const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(
@@ -76,7 +76,10 @@ export async function GET(request: Request) {
 
     if (!account?.name) {
       return NextResponse.json(
-        { error: "No owned Google Business Profile account found (only manager accounts detected)" },
+        {
+          error:
+            "No owned Google Business Profile account found (only manager accounts detected)",
+        },
         { status: 404 }
       );
     }
@@ -112,42 +115,69 @@ export async function GET(request: Request) {
     }
 
     // 4. Upsert Client safely (without user_id)
-    const existingClients = await sql`
-      SELECT id FROM clients
-      WHERE google_account_id = ${googleAccountName}
-      LIMIT 1
-    `;
+
+    const { data: existingClients, error } = await supabase
+      .from("clients")
+      .select("id")
+      .eq("google_account_id", googleAccountName);
 
     let clientId: number;
-    const existingClient = existingClients.at(0);
+    const existingClient = existingClients?.at(0);
 
     if (existingClient) {
       clientId = existingClient.id;
-      await sql`
-        UPDATE clients
-        SET
-          business_name = ${businessDisplayName},
-          refresh_token = COALESCE(${refreshToken || null}, refresh_token),
-          is_active = TRUE
-        WHERE id = ${clientId}
-      `;
+      // await sql`
+      //   UPDATE clients
+      //   SET
+      //     business_name = ${businessDisplayName},
+      //     refresh_token = COALESCE(${refreshToken || null}, refresh_token),
+      //     is_active = TRUE
+      //   WHERE id = ${clientId}
+      // `;
+      const updatePayload: {
+        business_name: string;
+        is_active: boolean;
+        refresh_token?: string;
+      } = {
+        business_name: businessDisplayName,
+        is_active: true,
+      };
+
+      if (refreshToken) {
+        updatePayload.refresh_token = refreshToken;
+      }
+
+      const { error } = await supabase
+        .from("clients")
+        .update(updatePayload)
+        .eq("id", clientId);
     } else {
-      const insertedClients = await sql`
-        INSERT INTO clients (
-          business_name,
-          google_account_id,
-          refresh_token,
-          is_active
-        )
-        VALUES (
-          ${businessDisplayName},
-          ${googleAccountName},
-          ${refreshToken || null},
-          TRUE
-        )
-        RETURNING id
-      `;
-      clientId = insertedClients.at(0)!.id;
+      // const insertedClients = await sql`
+      //   INSERT INTO clients (
+      //     business_name,
+      //     google_account_id,
+      //     refresh_token,
+      //     is_active
+      //   )
+      //   VALUES (
+      //     ${businessDisplayName},
+      //     ${googleAccountName},
+      //     ${refreshToken || null},
+      //     TRUE
+      //   )
+      //   RETURNING id
+      // `;
+      const { data: insertedClients, error } = await supabase
+        .from("clients")
+        .insert({
+          business_name: businessDisplayName,
+          google_account_id: googleAccountName,
+          refresh_token: refreshToken || null,
+          is_active: true,
+        })
+        .select("id");
+
+      clientId = insertedClients?.at(0)!.id;
     }
 
     // 5. Fetch all locations (branches) under this Google Business account
@@ -186,41 +216,65 @@ export async function GET(request: Request) {
           ? loc.name
           : `${googleAccountName}/${loc.name}`;
         const branchTitle = loc.title || "Main Branch";
-
-        const existingBranches = await sql`
-          SELECT id FROM client_branches
-          WHERE google_location_id = ${fullLocationId}
-          LIMIT 1
-        `;
-        const existingBranch = existingBranches.at(0);
-
+        // const existingBranches = await sql`
+        //   SELECT id FROM client_branches
+        //   WHERE google_location_id = ${fullLocationId}
+        //   LIMIT 1
+        // `;
+        const { data: existingBranches, error } = await supabase
+          .from("client_branches")
+          .select("id")
+          .eq("google_location_id", fullLocationId);
+        const existingBranch = existingBranches?.at(0);
         if (existingBranch) {
-          await sql`
-            UPDATE client_branches
-            SET
-              client_id = ${clientId},
-              google_account_id = ${googleAccountName},
-              branch_name = ${branchTitle},
-              is_active = TRUE
-            WHERE id = ${existingBranch.id}
-          `;
+          // await sql`
+          //   UPDATE client_branches
+          //   SET
+          //     client_id = ${clientId},
+          //     google_account_id = ${googleAccountName},
+          //     branch_name = ${branchTitle},
+          //     is_active = TRUE
+          //   WHERE id = ${existingBranch.id}
+          // `;
+          const updatePayload: {
+            client_id: number;
+            google_account_id: string;
+            branch_name: string;
+            is_active: boolean;
+          } = {
+            client_id: clientId,
+            google_account_id: googleAccountName,
+            branch_name: branchTitle,
+            is_active: true,
+          };
+          const { error } = await supabase
+            .from("client_branches")
+            .update(updatePayload)
+            .eq("id", existingBranch.id);
         } else {
-          await sql`
-            INSERT INTO client_branches (
-              client_id,
-              google_account_id,
-              google_location_id,
-              branch_name,
-              is_active
-            )
-            VALUES (
-              ${clientId},
-              ${googleAccountName},
-              ${fullLocationId},
-              ${branchTitle},
-              TRUE
-            )
-          `;
+          // await sql`
+          //   INSERT INTO client_branches (
+          //     client_id,
+          //     google_account_id,
+          //     google_location_id,
+          //     branch_name,
+          //     is_active
+          //   )
+          //   VALUES (
+          //     ${clientId},
+          //     ${googleAccountName},
+          //     ${fullLocationId},
+          //     ${branchTitle},
+          //     TRUE
+          //   )
+          // `;
+          const { error } = await supabase.from("client_branches").insert({
+            client_id: clientId,
+            google_account_id: googleAccountName,
+            google_location_id: fullLocationId,
+            branch_name: branchTitle,
+            is_active: true,
+          });
         }
       }
     } else {
@@ -228,9 +282,7 @@ export async function GET(request: Request) {
     }
 
     // 6. Redirect back to your branches page
-    return NextResponse.redirect(
-      new URL("/", request.url)
-    );
+    return NextResponse.redirect(new URL("/", request.url));
   } catch (error: any) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(

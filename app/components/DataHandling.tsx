@@ -1,6 +1,6 @@
 "use server";
 
-import sql from "@/lib/db";
+import {supabase} from "@/lib/db";
 import {revalidatePath} from "next/cache";
 import {redirect} from "next/navigation";
 
@@ -22,11 +22,15 @@ function formatWhatsAppNumber(phone: string): string {
 }
 
 export async function getBranches() {
-    return await sql`SELECT * FROM client_branches`;
+    // return await sql`SELECT * FROM client_branches`;
+    const {data: branches, error} = await supabase.from("client_branches").select("*");
+    return branches;
 }
 
 export async function getPhoneNumbers() {
-    return await sql`SELECT * FROM alert_recipients`;
+    // return await sql`SELECT * FROM alert_recipients`;
+    const {data: phoneNumbers, error} = await supabase.from("alert_recipients").select("*");
+    return phoneNumbers;
 }
 
 export async function SaveData(prevState: ActionState, formData: FormData): Promise<ActionState> {
@@ -42,13 +46,20 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
     const url = new URL(process.env.DATABASE_URL!);
 
     try {
-        await sql`
-      INSERT INTO alert_recipients (client_id, recipient_name, phone_number, is_enabled, branch_id)
-      VALUES (1, ${manager}, ${phone}, true, ${branch})
-    `;
+        //   await sql`
+        //   INSERT INTO alert_recipients (client_id, recipient_name, phone_number, is_enabled, branch_id)
+        //   VALUES (1, ${manager}, ${phone}, true, ${branch})
+        // `;
+        const {error} = await supabase.from("alert_recipients").insert({
+            client_id: 1,
+            recipient_name: manager,
+            phone_number: phone,
+            is_enabled: true,
+            branch_id: branch,
+        });
         revalidatePath("/");
         redirect("/");
-        return {success: true, message: "Manager saved successfully."};
+
         // console.log({ success: true, message: 'Manager saved successfully.' });
     } catch (error: any) {
         // console.error('Database Insert Error:', error);
@@ -61,7 +72,8 @@ export async function DeleteItem(id: number): Promise<void> {
     if (!id) return;
 
     try {
-        await sql`DELETE FROM alert_recipients WHERE id = ${id}`;
+        // await sql`DELETE FROM alert_recipients WHERE id = ${id}`;
+        const {error} = await supabase.from("alert_recipients").delete().eq("id", id);
     } catch (error) {
         console.error("Failed to delete item:", error);
         throw new Error(error instanceof Error ? error.message : "Unknown database error");
@@ -72,6 +84,8 @@ export async function DeleteItem(id: number): Promise<void> {
 }
 
 export async function getMssageCount() {
-    const result = await sql`SELECT COUNT(*)::int AS count FROM sent_alerts`;
-    return result[0]?.count ?? 0;
+    // const result = await sql`SELECT COUNT(*)::int AS count FROM sent_alerts`;
+    const {count, error} = await supabase.from("sent_alerts").select("*", {count: "exact", head: true});
+
+    return count ?? 0;
 }

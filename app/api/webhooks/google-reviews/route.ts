@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
 import { revalidatePath } from "next/cache";
-import sql from "@/lib/db";
+import { supabase } from "@/lib/db";
 
 // Construct API hostnames safely so copy-paste cannot strip subdomains or paths
 const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
@@ -60,12 +60,23 @@ export async function POST(request: Request) {
     const reviewId = parts.at(1) || fullReviewName;
 
     // 2. Prevent duplicate alerts if Pub/Sub retries
-    const existing = await sql`
-      SELECT id FROM sent_alerts
-      WHERE google_review_id = ${reviewId} AND status = 'sent'
-      LIMIT 1
-    `;
-    if (existing.length > 0) {
+    // const existing = await sql`
+    //   SELECT id FROM sent_alerts
+    //   WHERE google_review_id = ${reviewId} AND status = 'sent'
+    //   LIMIT 1
+    // `;
+    const { data: existing, error } = await supabase
+      .from("sent_alerts")
+      .select("id")
+      .eq("google_review_id", reviewId)
+      .eq("status", "sent");
+    // if (existing.length > 0) {
+    //   return NextResponse.json(
+    //     { message: "Alert already processed" },
+    //     { status: 200 }
+    //   );
+    // }
+    if (existing && existing.length > 0) {
       return NextResponse.json(
         { message: "Alert already processed" },
         { status: 200 }
@@ -73,23 +84,52 @@ export async function POST(request: Request) {
     }
 
     // 3. Look up active branch (matches both "accounts/.../locations/..." and "locations/...")
-    const branchRows = await sql`
-      SELECT 
-        cb.id AS branch_id,
-        cb.client_id,
-        cb.branch_name,
-        c.refresh_token
-      FROM client_branches cb
-      JOIN clients c ON cb.client_id = c.id
-      WHERE (
-          cb.google_location_id = ${fullLocationName}
-          OR cb.google_location_id = ${shortLocationName}
-          OR cb.google_location_id LIKE ${"%" + shortLocationName}
-        )
-        AND cb.is_active = TRUE
-        AND c.is_active = TRUE
-      LIMIT 1
-    `;
+    // const branchRows = await sql`
+    //   SELECT
+    //     cb.id AS branch_id,
+    //     cb.client_id,
+    //     cb.branch_name,
+    //     c.refresh_token
+    //   FROM client_branches cb
+    //   JOIN clients c ON cb.client_id = c.id
+    //   WHERE (
+    //       cb.google_location_id = ${fullLocationName}
+    //       OR cb.google_location_id = ${shortLocationName}
+    //       OR cb.google_location_id LIKE ${"%" + shortLocationName}
+    //     )
+    //     AND cb.is_active = TRUE
+    //     AND c.is_active = TRUE
+    //   LIMIT 1
+    // `;
+    const { data: rawBranches, error: branchError } = await supabase
+      .from("client_branches")
+      .select(
+        `
+    branch_id:id,
+    client_id,
+    branch_name,
+    clients!inner (
+      refresh_token
+    )
+  `
+      )
+      .or(
+        `google_location_id.eq.${fullLocationName},google_location_id.eq.${shortLocationName},google_location_id.like.%${shortLocationName}`
+      )
+      .eq("is_active", true)
+      .eq("clients.is_active", true)
+      .limit(1);
+
+    // Flatten the nested `clients` object so `branchRows[0].refresh_token` matches your original SQL shape
+    const branchRows = (rawBranches ?? []).map((row: any) => ({
+      branch_id: row.branch_id,
+      client_id: row.client_id,
+      branch_name: row.branch_name,
+      refresh_token: Array.isArray(row.clients)
+        ? row.clients[0]?.refresh_token
+        : row.clients?.refresh_token,
+    }));
+
     const branchRecord = branchRows.at(0);
 
     if (!branchRecord) {
@@ -104,14 +144,20 @@ export async function POST(request: Request) {
     }
 
     // 4. Fetch enabled recipient WhatsApp numbers for this branch
-    const recipients = await sql`
-      SELECT phone_number
-      FROM alert_recipients
-      WHERE branch_id = ${branchRecord.branch_id}
-        AND is_enabled = TRUE
-    `;
+    // const recipients = await sql`
+    //   SELECT phone_number
+    //   FROM alert_recipients
+    //   WHERE branch_id = ${branchRecord.branch_id}
+    //     AND is_enabled = TRUE
+    // `;
 
-    if (recipients.length === 0) {
+    const { data: recipients, error: recipError } = await supabase
+      .from("alert_recipients")
+      .select("phone_number")
+      .eq("branch_id", branchRecord.branch_id)
+      .eq("is_enabled", true);
+
+    if (recipients?.length === 0) {
       console.warn(
         "No enabled recipients for branch_id:",
         branchRecord.branch_id
@@ -122,7 +168,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const phoneList = recipients.map((r) => r.phone_number);
+    const phoneList = recipients?.map((r) => r.phone_number);
 
     // 5. Authenticate with Google OAuth2 and fetch the review details
     const oauth2Client = new google.auth.OAuth2(
@@ -155,7 +201,12 @@ export async function POST(request: Request) {
 
     const review = await reviewRes.json();
     const numericRating = STAR_RATING_MAP[review.starRating] || "0";
-    console.log("Fetched review rating:", review.starRating, "->", numericRating);
+    console.log(
+      "Fetched review rating:",
+      review.starRating,
+      "->",
+      numericRating
+    );
 
     // 6. Trigger WhatsApp alerts only for low ratings (1 or 2 stars)
     if (numericRating === "1" || numericRating === "2") {
@@ -168,7 +219,7 @@ export async function POST(request: Request) {
         clientId: branchRecord.client_id,
         branchId: branchRecord.branch_id,
         reviewId,
-        phoneList,
+        phoneList: (phoneList as string[] | null) ?? [],
         branchLabel: branchRecord.branch_name,
         reviewerName,
         ratingValue: numericRating,
@@ -208,7 +259,9 @@ async function sendDirectWhatsAppAlerts({
   const whatsappUrl = `https://${GRAPH_HOST}/v21.0/${process.env.META_PHONE_NUMBER_ID}/messages`;
 
   // Sanitize parameters for Meta Template rules (no empty strings, no newlines/tabs, max 1024 chars)
-  const safeParam1 = `${branchLabel || "Branch"} - ${reviewerName || "Customer"}`
+  const safeParam1 = `${branchLabel || "Branch"} - ${
+    reviewerName || "Customer"
+  }`
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim()
@@ -260,86 +313,123 @@ async function sendDirectWhatsAppAlerts({
 
       if (response.ok) {
         const metaMessageId = data.messages?.at(0)?.id || null;
-        await sql`
-          INSERT INTO sent_alerts (
-            client_id,
-            branch_id,
-            google_review_id,
-            reviewer_name,
-            rating,
-            review_comment,
-            recipient_phone,
-            meta_message_id,
-            status
-          )
-          VALUES (
-            ${clientId},
-            ${branchId ?? null},
-            ${reviewId},
-            ${reviewerName ?? null},
-            ${ratingValue != null ? Number(ratingValue) : null},
-            ${reviewText ?? null},
-            ${sanitizedPhone},
-            ${metaMessageId},
-            'sent'
-          )
-        `;
+        // await sql`
+        //   INSERT INTO sent_alerts (
+        //     client_id,
+        //     branch_id,
+        //     google_review_id,
+        //     reviewer_name,
+        //     rating,
+        //     review_comment,
+        //     recipient_phone,
+        //     meta_message_id,
+        //     status
+        //   )
+        //   VALUES (
+        //     ${clientId},
+        //     ${branchId ?? null},
+        //     ${reviewId},
+        //     ${reviewerName ?? null},
+        //     ${ratingValue != null ? Number(ratingValue) : null},
+        //     ${reviewText ?? null},
+        //     ${sanitizedPhone},
+        //     ${metaMessageId},
+        //     'sent'
+        //   )
+        // `;
+        const { error } = await supabase.from("sent_alerts").insert({
+          client_id: clientId,
+          branch_id: branchId ?? null,
+          google_review_id: reviewId,
+          reviewer_name: reviewerName ?? null,
+          rating: ratingValue != null ? Number(ratingValue) : null,
+          review_comment: reviewText ?? null,
+          recipient_phone: sanitizedPhone,
+          meta_message_id: metaMessageId,
+          status: "sent",
+        });
 
         revalidatePath("/");
       } else {
         const errorMsg = data.error?.message || "Unknown Meta API error";
         console.error("Meta WhatsApp API error:", errorMsg, data);
-        await sql`
-          INSERT INTO sent_alerts (
-            client_id,
-            branch_id,
-            google_review_id,
-            reviewer_name,
-            rating,
-            review_comment,
-            recipient_phone,
-            status,
-            error_message
-          )
-          VALUES (
-            ${clientId},
-            ${branchId ?? null},
-            ${reviewId},
-            ${reviewerName ?? null},
-            ${ratingValue != null ? Number(ratingValue) : null},
-            ${reviewText ?? null},
-            ${sanitizedPhone},
-            'failed',
-            ${errorMsg}
-          )
-        `;
+        // await sql`
+        //   INSERT INTO sent_alerts (
+        //     client_id,
+        //     branch_id,
+        //     google_review_id,
+        //     reviewer_name,
+        //     rating,
+        //     review_comment,
+        //     recipient_phone,
+        //     status,
+        //     error_message
+        //   )
+        //   VALUES (
+        //     ${clientId},
+        //     ${branchId ?? null},
+        //     ${reviewId},
+        //     ${reviewerName ?? null},
+        //     ${ratingValue != null ? Number(ratingValue) : null},
+        //     ${reviewText ?? null},
+        //     ${sanitizedPhone},
+        //     'failed',
+        //     ${errorMsg}
+        //   )
+        // `;
+        const { error } = await supabase.from("sent_alerts").insert({
+          client_id: clientId,
+          branch_id: branchId ?? null,
+          google_review_id: reviewId,
+          reviewer_name: reviewerName ?? null,
+          rating: ratingValue != null ? Number(ratingValue) : null,
+          review_comment: reviewText ?? null,
+          recipient_phone: sanitizedPhone,
+          status: "failed",
+          error_message: errorMsg,
+        });
+
+        revalidatePath("/");
       }
     } catch (err: any) {
       console.error("Network/DB error sending WhatsApp alert:", err);
-      await sql`
-        INSERT INTO sent_alerts (
-          client_id,
-          branch_id,
-          google_review_id,
-          reviewer_name,
-          rating,
-          review_comment,
-          recipient_phone,
-          status,
-          error_message
-        )
-        VALUES (
-          ${clientId},
-          ${branchId ?? null},
-          ${reviewId},
-          ${reviewerName ?? null},
-          ${ratingValue != null ? Number(ratingValue) : null},
-          ${reviewText ?? null},
-          ${sanitizedPhone},
-          'failed',
-          ${err?.message || String(err)}
-        )
-      `;
+      // await sql`
+      //   INSERT INTO sent_alerts (
+      //     client_id,
+      //     branch_id,
+      //     google_review_id,
+      //     reviewer_name,
+      //     rating,
+      //     review_comment,
+      //     recipient_phone,
+      //     status,
+      //     error_message
+      //   )
+      //   VALUES (
+      //     ${clientId},
+      //     ${branchId ?? null},
+      //     ${reviewId},
+      //     ${reviewerName ?? null},
+      //     ${ratingValue != null ? Number(ratingValue) : null},
+      //     ${reviewText ?? null},
+      //     ${sanitizedPhone},
+      //     'failed',
+      //     ${err?.message || String(err)}
+      //   )
+      // `;
+      const { error } = await supabase.from("sent_alerts").insert({
+        client_id: clientId,
+        branch_id: branchId ?? null,
+        google_review_id: reviewId,
+        reviewer_name: reviewerName ?? null,
+        rating: ratingValue != null ? Number(ratingValue) : null,
+        review_comment: reviewText ?? null,
+        recipient_phone: sanitizedPhone,
+        status: "failed",
+        error_message: err?.message || String(err),
+      });
+
+      revalidatePath("/");
     }
   }
 }
@@ -347,17 +437,34 @@ async function sendDirectWhatsAppAlerts({
 export async function GET() {
   try {
     // 1. Fetch the exact location ID and its matching client refresh_token
-    const [branch] = await sql`
-      SELECT 
-        cb.google_location_id,
-        c.refresh_token
-      FROM client_branches cb
-      JOIN clients c ON cb.client_id = c.id
-      WHERE cb.is_active = TRUE
-        AND c.is_active = TRUE
-      ORDER BY cb.id DESC
-      LIMIT 1
-    `;
+
+    // const [branch] = await sql`
+    //   SELECT
+    //     cb.google_location_id,
+    //     c.refresh_token
+    //   FROM client_branches cb
+    //   JOIN clients c ON cb.client_id = c.id
+    //   WHERE cb.is_active = TRUE
+    //     AND c.is_active = TRUE
+    //   ORDER BY cb.id DESC
+    //   LIMIT 1
+    // `;
+
+    const { data: branch, error } = await supabase
+      .from("client_branches")
+      .select(
+        `
+    google_location_id,
+    ...clients!inner (
+      refresh_token
+    )
+  `
+      )
+      .eq("is_active", true)
+      .eq("clients.is_active", true)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     if (!branch?.google_location_id || !branch?.refresh_token) {
       return NextResponse.json(

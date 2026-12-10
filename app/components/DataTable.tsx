@@ -1,4 +1,4 @@
-import sql from "@/lib/db";
+import { supabase } from "@/lib/db";
 import DeleteButton from "./DeleteButton";
 import {getPhoneNumbers} from "./DataHandling";
 import {Key} from "lucide-react";
