@@ -12,8 +12,8 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "NEXT_PUBLIC_SUPABASE_URL": "https://supabase.co",
+    "NEXT_PUBLIC_SUPABASE_URL": "https://hlboejjvgneirrwddrtz.supabase.co",
     "APP_URL": "https://workers.dev",
-    "GOOGLE_REDIRECT_URI": "https://workers.dev"
+    "GOOGLE_REDIRECT_URI": "https://workers.dev/api/auth/google/callback"
   }
 }
