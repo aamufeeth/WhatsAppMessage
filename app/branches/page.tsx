@@ -43,7 +43,7 @@ export default async function Branches() {
 
                 <div className="overflow-x-auto">
                     <Suspense>
-                        <DataTable tableType={'phoneNo'} />
+                        {/* <DataTable tableType={'phoneNo'} /> */}
                     </Suspense>
                 </div>
             </div>

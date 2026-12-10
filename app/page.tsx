@@ -17,12 +17,14 @@ const color: string = "#6a0004";
 async function DashboardContent({searchParams}: PageProps) {
     await connection(); // Forces dynamic, uncached rendering on every request
 
-    const [phoneNumbers, branches, messageCount] = await Promise.all([
+    const [rawPhoneNumbers, rawBranches, messageCount] = await Promise.all([
         getPhoneNumbers(),
         getBranches(),
         getMssageCount(),
     ]);
 
+    const phoneNumbers = rawPhoneNumbers ?? [];
+    const branches = rawBranches ?? [];
     const phoneCount = phoneNumbers?.length;
     const branchCount = branches?.length;
 
