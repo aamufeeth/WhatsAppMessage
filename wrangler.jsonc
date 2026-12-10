@@ -3,9 +3,17 @@
   "name": "whatsappmessage",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-01",
-  "compatibility_flags": ["nodejs_compat", "nodejs_compat_populate_process_env"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "nodejs_compat_populate_process_env"
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
+  },
+  "vars": {
+    "NEXT_PUBLIC_SUPABASE_URL": "https://supabase.co",
+    "APP_URL": "https://workers.dev",
+    "GOOGLE_REDIRECT_URI": "https://workers.dev"
   }
 }
