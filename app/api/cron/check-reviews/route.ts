@@ -5,6 +5,12 @@ import { supabase } from "@/lib/db";
 const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
 const GRAPH_HOST = ["graph", "facebook", "com"].join(".");
 
+google.options({
+  headers: {
+    "Accept-Encoding": "identity",
+  },
+});
+
 const STAR_RATING_MAP: Record<string, string> = {
   ONE: "1",
   TWO: "2",
@@ -12,6 +18,33 @@ const STAR_RATING_MAP: Record<string, string> = {
   FOUR: "4",
   FIVE: "5",
 };
+const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
+
+async function getGoogleAccessToken(
+  clientId: string,
+  clientSecret: string,
+  refreshToken: string
+): Promise<string> {
+  const res = await fetch(`https://${OAUTH_HOST}/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      "Accept-Encoding": "identity",
+    },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(`Google token refresh failed: ${JSON.stringify(data)}`);
+  }
+  return data.access_token;
+}
 
 export async function GET(request: Request) {
   // Optional: Protect endpoint with a secret token
@@ -71,7 +104,11 @@ export async function GET(request: Request) {
         process.env.GOOGLE_REDIRECT_URI
       );
       oauth2Client.setCredentials({ refresh_token: branch.refresh_token });
-      const { token: accessToken } = await oauth2Client.getAccessToken();
+      const accessToken = await getGoogleAccessToken(
+        process.env.GOOGLE_CLIENT_ID!,
+        process.env.GOOGLE_CLIENT_SECRET!,
+        branch.refresh_token // <-- pass the refresh_token you fetched from Supabase
+      );
 
       // 4. Fetch only the 5 newest reviews for speed & low quota usage
       const listUrl = `https://${REVIEWS_HOST}/v4/${branch.google_location_id}/reviews?pageSize=5&orderBy=updateTime%20desc`;
