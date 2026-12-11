@@ -13,21 +13,37 @@ interface CfExecutionContext {
 }
 
 export default {
-  async fetch(request: Request, env: Record<string, any>, ctx: CfExecutionContext) {
+  async fetch(
+    request: Request,
+    env: Record<string, any>,
+    ctx: CfExecutionContext
+  ) {
     return openNextHandler.fetch(request, env, ctx);
   },
 
-  async scheduled(controller: CfScheduledController, env: Record<string, any>, ctx: CfExecutionContext) {
-    const cronRequest = new Request(
-      "https://workers.dev",
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${env.delicia_cron_2026_secret}`,
-        },
-      }
-    );
+  async scheduled(
+    controller: CfScheduledController,
+    env: Record<string, any>,
+    ctx: CfExecutionContext
+  ) {
+    const cronRequest = new Request("https://sherreview.live", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${env.delicia_cron_2026_secret}`,
+      },
+    });
 
-    ctx.waitUntil(openNextHandler.fetch(cronRequest, env, ctx));
+    ctx.waitUntil(
+      (async () => {
+        const response = await openNextHandler.fetch(cronRequest, env, ctx);
+        const body = await response.text();
+        console.log(`Cron status: ${response.status}`, body);
+        if (!response.ok) {
+          throw new Error(
+            `Cron failed with status ${response.status}: ${body}`
+          );
+        }
+      })()
+    );
   },
 };
