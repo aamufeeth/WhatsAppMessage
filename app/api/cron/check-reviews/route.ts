@@ -1,15 +1,9 @@
 import { NextResponse } from "next/server";
-import { google } from "googleapis";
 import { supabase } from "@/lib/db";
 
 const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
 const GRAPH_HOST = ["graph", "facebook", "com"].join(".");
-
-google.options({
-  headers: {
-    "Accept-Encoding": "identity",
-  },
-});
+const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
 
 const STAR_RATING_MAP: Record<string, string> = {
   ONE: "1",
@@ -18,7 +12,6 @@ const STAR_RATING_MAP: Record<string, string> = {
   FOUR: "4",
   FIVE: "5",
 };
-const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
 
 async function getGoogleAccessToken(
   clientId: string,
@@ -47,118 +40,106 @@ async function getGoogleAccessToken(
 }
 
 export async function GET(request: Request) {
-  // Optional: Protect endpoint with a secret token
   const { searchParams } = new URL(request.url);
   const authHeader = request.headers.get("authorization");
   const secret =
     searchParams.get("secret") || authHeader?.replace("Bearer ", "");
 
-  if (process.env.CRON_SECRET && secret !== process.env.CRON_SECRET) {
+  const expectedSecret =
+    process.env.delicia_cron_2026_secret || process.env.CRON_SECRET;
+
+  if (expectedSecret && secret !== expectedSecret) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
-    // 1. Get all active branches with their client refresh_token
-    const { data: branches, error } = await supabase
+    const { data: branches, error: branchError } = await supabase
       .from("client_branches")
       .select(
         `
-    branch_id:id,
-    client_id,
-    branch_name,
-    google_location_id,
-    ...clients!inner (
-      refresh_token
-    )
-  `
+        branch_id:id,
+        client_id,
+        branch_name,
+        google_location_id,
+        ...clients!inner (
+          refresh_token
+        )
+      `
       )
       .eq("is_active", true)
       .eq("clients.is_active", true)
       .not("clients.refresh_token", "is", null);
 
+    if (branchError) {
+      throw new Error(`Supabase branches error: ${branchError.message}`);
+    }
+
     let newlyAlertedCount = 0;
+    const debugLogs: string[] = [];
 
     for (const branch of branches ?? []) {
-      // 2. Get enabled recipients for this branch
-
-      // const recipients = await sql`
-      //   SELECT phone_number
-      //   FROM alert_recipients
-      //   WHERE branch_id = ${branch.branch_id}
-      //     AND is_enabled = TRUE
-      // `;
-      const { data: recipients, error } = await supabase
+      const { data: recipients } = await supabase
         .from("alert_recipients")
         .select("phone_number")
         .eq("branch_id", branch.branch_id)
         .eq("is_enabled", true);
 
-      if (recipients?.length === 0) continue;
+      if (!recipients || recipients.length === 0) {
+        debugLogs.push(`Branch ${branch.branch_id}: no enabled recipients`);
+        continue;
+      }
 
-      const phoneList = recipients?.map((r) => r.phone_number);
+      const phoneList = recipients.map((r) => r.phone_number);
 
-      // 3. Get Google OAuth Access Token
-      const oauth2Client = new google.auth.OAuth2(
-        process.env.GOOGLE_CLIENT_ID,
-        process.env.GOOGLE_CLIENT_SECRET,
-        process.env.GOOGLE_REDIRECT_URI
-      );
-      oauth2Client.setCredentials({ refresh_token: branch.refresh_token });
       const accessToken = await getGoogleAccessToken(
         process.env.GOOGLE_CLIENT_ID!,
         process.env.GOOGLE_CLIENT_SECRET!,
-        branch.refresh_token // <-- pass the refresh_token you fetched from Supabase
+        branch.refresh_token
       );
 
-      // 4. Fetch only the 5 newest reviews for speed & low quota usage
       const listUrl = `https://${REVIEWS_HOST}/v4/${branch.google_location_id}/reviews?pageSize=5&orderBy=updateTime%20desc`;
       const res = await fetch(listUrl, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
 
       if (!res.ok) {
-        console.error(
-          `Fallback fetch failed for branch ${branch.branch_id}:`,
-          await res.text()
-        );
+        const errText = await res.text();
+        console.error(`Fetch failed for branch ${branch.branch_id}:`, errText);
+        debugLogs.push(`Branch ${branch.branch_id}: Google API ${res.status}`);
         continue;
       }
 
       const data = await res.json();
       const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+      debugLogs.push(`Branch ${branch.branch_id}: fetched ${reviews.length} reviews`);
 
       for (const review of reviews) {
         const numericRating = STAR_RATING_MAP[review.starRating] || "0";
         if (numericRating !== "1" && numericRating !== "2") continue;
 
-        // Only process reviews updated in the last 24 hours (prevents alerting on old historical reviews)
         const updateTime = new Date(
           review.updateTime || review.createTime
         ).getTime();
         const isRecent = Date.now() - updateTime < 24 * 60 * 60 * 1000;
-        if (!isRecent) continue;
+        if (!isRecent) {
+          debugLogs.push(
+            `Skipped old ${numericRating}-star review (${review.updateTime})`
+          );
+          continue;
+        }
 
         const reviewId =
           review.reviewId || review.name?.split("/reviews/").at(1);
         if (!reviewId) continue;
 
-        // 5. Skip if Pub/Sub (or an earlier cron run) already sent this alert
-
-        // const existing = await sql`
-        //   SELECT id FROM sent_alerts
-        //   WHERE google_review_id = ${reviewId} AND status = 'sent'
-        //   LIMIT 1
-        // `;
-
-        const { data: existing, error } = await supabase
+        const { data: existing } = await supabase
           .from("sent_alerts")
           .select("id")
           .eq("google_review_id", reviewId)
           .eq("status", "sent");
 
-        if (existing && existing?.length > 0) continue;
+        if (existing && existing.length > 0) continue;
 
-        // 6. Send WhatsApp Template Alert
         const reviewerName =
           review.reviewer?.displayName || "Anonymous Customer";
         const safeParam1 = `${branch.branch_name || "Branch"} - ${reviewerName}`
@@ -171,7 +152,7 @@ export async function GET(request: Request) {
           .trim()
           .slice(0, 1000);
 
-        for (const phone of phoneList ?? []) {
+        for (const phone of phoneList) {
           const sanitizedPhone = phone.replace(/[^\d]/g, "");
           if (!sanitizedPhone) continue;
 
@@ -209,30 +190,33 @@ export async function GET(request: Request) {
 
           if (whatsappRes.ok) {
             newlyAlertedCount++;
-            // await sql`
-            //   INSERT INTO sent_alerts (
-            //     client_id, branch_id, google_review_id, reviewer_name, rating, review_comment, recipient_phone, meta_message_id, status
-            //   )
-            //   VALUES (
-            //     ${branch.client_id}, ${
-            //   branch.branch_id
-            // }, ${reviewId}, ${reviewerName},
-            //     ${Number(numericRating)}, ${safeReviewText}, ${sanitizedPhone},
-            //     ${whatsappData.messages?.at(0)?.id || null}, 'sent'
-            //   )
-            // `;
-            const { error } = await supabase.from("sent_alerts").insert({
-              client_id: branch.client_id,
-              branch_id: branch.branch_id,
-              google_review_id: reviewId,
-              reviewer_name: reviewerName ?? null,
-              rating: Number(numericRating),
-              review_comment: safeReviewText,
-              recipient_phone: sanitizedPhone,
-              meta_message_id: whatsappData.messages?.at(0)?.id || null,
-              status: "sent",
-            });
-            console.log("Meta response:", whatsappData.status, await whatsappData.text())
+            console.log("Meta success:", JSON.stringify(whatsappData));
+            const { error: insertError } = await supabase
+              .from("sent_alerts")
+              .insert({
+                client_id: branch.client_id,
+                branch_id: branch.branch_id,
+                google_review_id: reviewId,
+                reviewer_name: reviewerName,
+                rating: Number(numericRating),
+                review_comment: safeReviewText,
+                recipient_phone: sanitizedPhone,
+                meta_message_id: whatsappData.messages?.at(0)?.id || null,
+                status: "sent",
+              });
+
+            if (insertError) {
+              console.error("Supabase insert error:", insertError.message);
+            }
+          } else {
+            console.error(
+              "Meta WhatsApp error:",
+              whatsappRes.status,
+              JSON.stringify(whatsappData)
+            );
+            debugLogs.push(
+              `Meta error ${whatsappRes.status}: ${JSON.stringify(whatsappData)}`
+            );
           }
         }
       }
@@ -241,7 +225,8 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       newlyAlertedCount,
-      checkedBranches: branches?.length,
+      checkedBranches: branches?.length ?? 0,
+      debugLogs,
     });
   } catch (error: any) {
     console.error("Cron fallback error:", error);
