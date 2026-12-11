@@ -232,6 +232,7 @@ export async function GET(request: Request) {
               meta_message_id: whatsappData.messages?.at(0)?.id || null,
               status: "sent",
             });
+            console.log("Meta response:", whatsappData.status, await whatsappData.text())
           }
         }
       }
