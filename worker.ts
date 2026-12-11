@@ -26,7 +26,7 @@ export default {
     env: Record<string, any>,
     ctx: CfExecutionContext
   ) {
-    const cronRequest = new Request("https://sherreview.live", {
+    const cronRequest = new Request("https://sherreview.live/api/auth/google/callback", {
       method: "GET",
       headers: {
         Authorization: `Bearer ${env.delicia_cron_2026_secret}`,
