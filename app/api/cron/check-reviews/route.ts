@@ -201,7 +201,7 @@ export async function GET(request: Request) {
 
       const [gbpResult, serpResult] = await Promise.allSettled([
         fetchGbpReviews(branch.google_location_id, accessToken),
-        branch.google_maps_data_id && serpApiKey
+        serpApiKey
           ? fetchPublicMapsReviews(branch.google_maps_data_id, serpApiKey)
           : Promise.resolve([]),
       ]);
