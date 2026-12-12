@@ -4,6 +4,7 @@ import { supabase } from "@/lib/db";
 const REVIEWS_HOST = ["mybusiness", "googleapis", "com"].join(".");
 const GRAPH_HOST = ["graph", "facebook", "com"].join(".");
 const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
+const SERP_HOST = ["serpapi", "com"].join(".");
 
 const STAR_RATING_MAP: Record<string, string> = {
   ONE: "1",
@@ -13,6 +14,15 @@ const STAR_RATING_MAP: Record<string, string> = {
   FIVE: "5",
 };
 
+interface NormalizedReview {
+  source: "GBP_API" | "PUBLIC_MAPS_SERP";
+  reviewId: string;
+  reviewerName: string;
+  numericRating: string;
+  comment: string;
+  timestampMs: number;
+}
+
 async function getGoogleAccessToken(
   clientId: string,
   clientSecret: string,
@@ -20,6 +30,7 @@ async function getGoogleAccessToken(
 ): Promise<string> {
   const res = await fetch(`https://${OAUTH_HOST}/token`, {
     method: "POST",
+    cache: "no-store",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
       "Accept-Encoding": "identity",
@@ -39,6 +50,87 @@ async function getGoogleAccessToken(
   return data.access_token;
 }
 
+async function fetchGbpReviews(
+  googleLocationId: string,
+  accessToken: string
+): Promise<NormalizedReview[]> {
+  const listUrl = `https://${REVIEWS_HOST}/v4/${googleLocationId}/reviews?pageSize=15&orderBy=updateTime%20desc`;
+  const res = await fetch(listUrl, {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`GBP API ${res.status}: ${errText}`);
+  }
+
+  const data = await res.json();
+  const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+
+  return reviews
+    .map((review: any): NormalizedReview | null => {
+      const reviewId = review.reviewId || review.name?.split("/reviews/").at(1);
+      if (!reviewId) return null;
+
+      return {
+        source: "GBP_API",
+        reviewId,
+        reviewerName: review.reviewer?.displayName || "Anonymous Customer",
+        numericRating: STAR_RATING_MAP[review.starRating] || "0",
+        comment: review.comment || "(No comment provided)",
+        timestampMs: new Date(
+          review.updateTime || review.createTime || 0
+        ).getTime(),
+      };
+    })
+    .filter((r: NormalizedReview | null): r is NormalizedReview => r !== null);
+}
+
+async function fetchPublicMapsReviews(
+  dataId: string,
+  serpApiKey: string
+): Promise<NormalizedReview[]> {
+  const params = new URLSearchParams({
+    engine: "google_maps_reviews",
+    data_id: dataId,
+    sort_by: "newestFirst",
+    api_key: serpApiKey,
+  });
+
+  const res = await fetch(`https://${SERP_HOST}/search.json?${params}`, {
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`SERP API ${res.status}: ${errText}`);
+  }
+
+  const data = await res.json();
+  const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+
+  return reviews
+    .map((review: any): NormalizedReview | null => {
+      const reviewId = review.review_id;
+      if (!reviewId) return null;
+
+      const parsedTime = review.iso_date
+        ? new Date(review.iso_date).getTime()
+        : Date.now();
+
+      return {
+        source: "PUBLIC_MAPS_SERP",
+        reviewId,
+        reviewerName: review.user?.name || "Anonymous Customer",
+        numericRating: String(Math.round(Number(review.rating || 0))),
+        comment: review.snippet || review.text || "(No comment provided)",
+        timestampMs: Number.isNaN(parsedTime) ? Date.now() : parsedTime,
+      };
+    })
+    .filter((r: NormalizedReview | null): r is NormalizedReview => r !== null);
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const authHeader = request.headers.get("authorization");
@@ -48,7 +140,7 @@ export async function GET(request: Request) {
   const expectedSecret =
     process.env.delicia_cron_2026_secret || process.env.CRON_SECRET;
 
-  if (expectedSecret && secret !== expectedSecret) {
+  if (!expectedSecret || secret !== expectedSecret) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -61,6 +153,7 @@ export async function GET(request: Request) {
         client_id,
         branch_name,
         google_location_id,
+        google_maps_data_id,
         ...clients!inner (
           refresh_token
         )
@@ -76,6 +169,9 @@ export async function GET(request: Request) {
 
     let newlyAlertedCount = 0;
     const debugLogs: string[] = [];
+    const clientTokenCache = new Map<string, string>();
+    const serpApiKey = process.env.SERP_API_KEY;
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
     for (const branch of branches ?? []) {
       const { data: recipients } = await supabase
@@ -91,62 +187,81 @@ export async function GET(request: Request) {
 
       const phoneList = recipients.map((r) => r.phone_number);
 
-      const accessToken = await getGoogleAccessToken(
-        process.env.GOOGLE_CLIENT_ID!,
-        process.env.GOOGLE_CLIENT_SECRET!,
-        branch.refresh_token
-      );
-
-      const listUrl = `https://${REVIEWS_HOST}/v4/${branch.google_location_id}/reviews?pageSize=5&orderBy=updateTime%20desc`;
-      const res = await fetch(listUrl, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        console.error(`Fetch failed for branch ${branch.branch_id}:`, errText);
-        debugLogs.push(`Branch ${branch.branch_id}: Google API ${res.status}`);
-        continue;
+      let accessToken = clientTokenCache.get(branch.client_id);
+      if (!accessToken) {
+        accessToken = await getGoogleAccessToken(
+          process.env.GOOGLE_CLIENT_ID!,
+          process.env.GOOGLE_CLIENT_SECRET!,
+          branch.refresh_token
+        );
+        clientTokenCache.set(branch.client_id, accessToken);
       }
 
-      const data = await res.json();
-      const reviews = Array.isArray(data.reviews) ? data.reviews : [];
-      debugLogs.push(`Branch ${branch.branch_id}: fetched ${reviews.length} reviews`);
+      const [gbpResult, serpResult] = await Promise.allSettled([
+        fetchGbpReviews(branch.google_location_id, accessToken),
+        branch.google_maps_data_id && serpApiKey
+          ? fetchPublicMapsReviews(branch.google_maps_data_id, serpApiKey)
+          : Promise.resolve([]),
+      ]);
 
-      for (const review of reviews) {
-        const numericRating = STAR_RATING_MAP[review.starRating] || "0";
-        if (numericRating !== "1" && numericRating !== "2") continue;
+      const mergedById = new Map<string, NormalizedReview>();
 
-        const updateTime = new Date(
-          review.updateTime || review.createTime
-        ).getTime();
-        const isRecent = Date.now() - updateTime < 24 * 60 * 60 * 1000;
-        if (!isRecent) {
+      if (serpResult.status === "fulfilled") {
+        for (const r of serpResult.value) {
+          mergedById.set(r.reviewId, r);
+        }
+        if (branch.google_maps_data_id && serpApiKey) {
           debugLogs.push(
-            `Skipped old ${numericRating}-star review (${review.updateTime})`
+            `Branch ${branch.branch_id}: SERP fetched ${serpResult.value.length} reviews`
           );
+        }
+      } else {
+        debugLogs.push(
+          `Branch ${branch.branch_id}: SERP error (${serpResult.reason?.message})`
+        );
+      }
+
+      if (gbpResult.status === "fulfilled") {
+        for (const r of gbpResult.value) {
+          mergedById.set(r.reviewId, r);
+        }
+        debugLogs.push(
+          `Branch ${branch.branch_id}: GBP fetched ${gbpResult.value.length} reviews`
+        );
+      } else {
+        debugLogs.push(
+          `Branch ${branch.branch_id}: GBP error (${gbpResult.reason?.message})`
+        );
+      }
+
+      for (const review of mergedById.values()) {
+        if (review.numericRating !== "1" && review.numericRating !== "2") {
           continue;
         }
 
-        const reviewId =
-          review.reviewId || review.name?.split("/reviews/").at(1);
-        if (!reviewId) continue;
+        const isRecent = Date.now() - review.timestampMs < sevenDaysMs;
+        if (!isRecent) {
+          continue;
+        }
 
-        const { data: existing } = await supabase
+        const { data: existingAlerts } = await supabase
           .from("sent_alerts")
-          .select("id")
-          .eq("google_review_id", reviewId)
+          .select("recipient_phone")
+          .eq("google_review_id", review.reviewId)
           .eq("status", "sent");
 
-        if (existing && existing.length > 0) continue;
+        const alreadySentPhones = new Set(
+          (existingAlerts ?? []).map((a) => a.recipient_phone)
+        );
 
-        const reviewerName =
-          review.reviewer?.displayName || "Anonymous Customer";
-        const safeParam1 = `${branch.branch_name || "Branch"} - ${reviewerName}`
+        const safeParam1 = `${branch.branch_name || "Branch"} - ${
+          review.reviewerName
+        }`
           .replace(/[\r\n\t]+/g, " ")
           .trim()
           .slice(0, 1000);
-        const safeReviewText = (review.comment || "(No comment provided)")
+
+        const safeReviewText = review.comment
           .replace(/[\r\n\t]+/g, " ")
           .replace(/\s{2,}/g, " ")
           .trim()
@@ -154,12 +269,15 @@ export async function GET(request: Request) {
 
         for (const phone of phoneList) {
           const sanitizedPhone = phone.replace(/[^\d]/g, "");
-          if (!sanitizedPhone) continue;
+          if (!sanitizedPhone || alreadySentPhones.has(sanitizedPhone)) {
+            continue;
+          }
 
           const whatsappRes = await fetch(
             `https://${GRAPH_HOST}/v21.0/${process.env.META_PHONE_NUMBER_ID}/messages`,
             {
               method: "POST",
+              cache: "no-store",
               headers: {
                 Authorization: `Bearer ${process.env.META_PERMANENT_TOKEN}`,
                 "Content-Type": "application/json",
@@ -176,7 +294,7 @@ export async function GET(request: Request) {
                       type: "body",
                       parameters: [
                         { type: "text", text: safeParam1 },
-                        { type: "text", text: numericRating },
+                        { type: "text", text: review.numericRating },
                         { type: "text", text: safeReviewText },
                       ],
                     },
@@ -189,22 +307,25 @@ export async function GET(request: Request) {
           const whatsappData = await whatsappRes.json();
 
           if (whatsappRes.ok) {
+            alreadySentPhones.add(sanitizedPhone);
             newlyAlertedCount++;
-            console.log("Meta success:", JSON.stringify(whatsappData));
+            debugLogs.push(
+              `Alerted ${sanitizedPhone} for ${review.reviewId} via ${review.source}`
+            );
+
             const { error: insertError } = await supabase
               .from("sent_alerts")
               .insert({
                 client_id: branch.client_id,
                 branch_id: branch.branch_id,
-                google_review_id: reviewId,
-                reviewer_name: reviewerName,
-                rating: Number(numericRating),
+                google_review_id: review.reviewId,
+                reviewer_name: review.reviewerName,
+                rating: Number(review.numericRating),
                 review_comment: safeReviewText,
                 recipient_phone: sanitizedPhone,
                 meta_message_id: whatsappData.messages?.at(0)?.id || null,
                 status: "sent",
               });
-
             if (insertError) {
               console.error("Supabase insert error:", insertError.message);
             }
@@ -215,13 +336,14 @@ export async function GET(request: Request) {
               JSON.stringify(whatsappData)
             );
             debugLogs.push(
-              `Meta error ${whatsappRes.status}: ${JSON.stringify(whatsappData)}`
+              `Meta error ${whatsappRes.status}: ${JSON.stringify(
+                whatsappData
+              )}`
             );
           }
         }
       }
     }
-
     return NextResponse.json({
       success: true,
       newlyAlertedCount,
