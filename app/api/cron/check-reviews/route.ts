@@ -133,6 +133,47 @@ async function fetchPublicMapsReviews(
     .filter((r: NormalizedReview | null): r is NormalizedReview => r !== null);
 }
 
+async function resolveAndCacheDataId(
+  branch: {
+    branch_id: number;
+    branch_name: string;
+    google_maps_data_id?: string | null;
+  },
+  serpApiKey: string
+): Promise<string | null> {
+  if (branch.google_maps_data_id) {
+    return branch.google_maps_data_id;
+  }
+
+  const query = branch.branch_name.toLowerCase().includes("malappuram")
+    ? branch.branch_name
+    : `${branch.branch_name} Malappuram Kerala`;
+
+  const params = new URLSearchParams({
+    engine: "google_maps",
+    q: query,
+    api_key: serpApiKey,
+  });
+
+  const res = await fetch(`https://${SERP_HOST}/search.json?${params}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+
+  const data = await res.json();
+  const foundDataId =
+    data.place_results?.data_id || data.local_results?.[0]?.data_id || null;
+
+  if (foundDataId) {
+    await supabase
+      .from("client_branches")
+      .update({ google_maps_data_id: foundDataId })
+      .eq("id", branch.branch_id);
+  }
+
+  return foundDataId;
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const authHeader = request.headers.get("authorization");
@@ -151,15 +192,15 @@ export async function GET(request: Request) {
       .from("client_branches")
       .select(
         `
-        branch_id:id,
-        client_id,
-        branch_name,
-        google_location_id,
-        google_maps_data_id,
-        ...clients!inner (
-          refresh_token
-        )
-      `
+      branch_id:id,
+      client_id,
+      branch_name,
+      google_location_id,
+      google_maps_data_id,
+      ...clients!inner (
+        refresh_token
+      )
+    `
       )
       .eq("is_active", true)
       .eq("clients.is_active", true)
@@ -198,11 +239,14 @@ export async function GET(request: Request) {
         );
         clientTokenCache.set(branch.client_id, accessToken);
       }
+      const dataId = serpApiKey
+        ? await resolveAndCacheDataId(branch, serpApiKey)
+        : null;
 
       const [gbpResult, serpResult] = await Promise.allSettled([
         fetchGbpReviews(branch.google_location_id, accessToken),
-        serpApiKey
-          ? fetchPublicMapsReviews(branch.google_maps_data_id, serpApiKey)
+        dataId && serpApiKey
+          ? fetchPublicMapsReviews(dataId, serpApiKey)
           : Promise.resolve([]),
       ]);
 
