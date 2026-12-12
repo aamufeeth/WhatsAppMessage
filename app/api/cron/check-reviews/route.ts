@@ -73,15 +73,17 @@ async function fetchGbpReviews(
       const reviewId = review.reviewId || review.name?.split("/reviews/").at(1);
       if (!reviewId) return null;
 
+      const parsedGbpTime = new Date(
+        review.updateTime || review.createTime || ""
+      ).getTime();
+
       return {
         source: "GBP_API",
         reviewId,
         reviewerName: review.reviewer?.displayName || "Anonymous Customer",
         numericRating: STAR_RATING_MAP[review.starRating] || "0",
         comment: review.comment || "(No comment provided)",
-        timestampMs: new Date(
-          review.updateTime || review.createTime || 0
-        ).getTime(),
+        timestampMs: Number.isNaN(parsedGbpTime) ? Date.now() : parsedGbpTime
       };
     })
     .filter((r: NormalizedReview | null): r is NormalizedReview => r !== null);
