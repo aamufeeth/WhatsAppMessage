@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 
   if (!code) {
     return NextResponse.json(
-      { error: "Missing authorization code" },
+      { error: "Missing authorization code"},
       { status: 400 }
     );
   }
@@ -30,15 +30,16 @@ export async function GET(request: Request) {
       process.env.GOOGLE_REDIRECT_URI
     );
 
-    const { tokens } = await oauth2Client.getToken(code);
+    const { tokens, res } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
+    console.log("Google getToken raw response:", res?.data);
 
     const accessToken = tokens.access_token;
     const refreshToken = tokens.refresh_token;
 
     if (!accessToken) {
       return NextResponse.json(
-        { error: "Failed to retrieve Google access token" },
+        { error: "Failed to retrieve Google access token", details: tokens, },
         { status: 400 }
       );
     }
