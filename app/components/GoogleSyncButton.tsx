@@ -7,7 +7,7 @@ export default function GoogleSyncButton() {
     const router = useRouter();
     const handleGoogleSync = () => {
         console.log("Google Sync initiated")
-        router.push("https://whats-app-message-theta.vercel.app/api/auth/google");
+        router.push("https://sherreview.live/api/auth/google");
     };
 
     return (
