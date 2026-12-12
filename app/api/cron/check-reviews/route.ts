@@ -83,7 +83,7 @@ async function fetchGbpReviews(
         reviewerName: review.reviewer?.displayName || "Anonymous Customer",
         numericRating: STAR_RATING_MAP[review.starRating] || "0",
         comment: review.comment || "(No comment provided)",
-        timestampMs: Number.isNaN(parsedGbpTime) ? Date.now() : parsedGbpTime
+        timestampMs: Number.isNaN(parsedGbpTime) ? Date.now() : parsedGbpTime,
       };
     })
     .filter((r: NormalizedReview | null): r is NormalizedReview => r !== null);
@@ -235,8 +235,16 @@ export async function GET(request: Request) {
           `Branch ${branch.branch_id}: GBP error (${gbpResult.reason?.message})`
         );
       }
-
+      let loggedSample = 0;
       for (const review of mergedById.values()) {
+        if (loggedSample < 3) {
+          debugLogs.push(
+            `Sample [${review.source}] id=${review.reviewId} rating=${
+              review.numericRating
+            } date=${new Date(review.timestampMs).toISOString()}`
+          );
+          loggedSample++;
+        }
         if (review.numericRating !== "1" && review.numericRating !== "2") {
           continue;
         }
