@@ -171,7 +171,7 @@ export async function GET(request: Request) {
     const debugLogs: string[] = [];
     const clientTokenCache = new Map<string, string>();
     const serpApiKey = process.env.SERP_API_KEY;
-    const sevenDaysMs = 90 * 24 * 60 * 60 * 1000;
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
     for (const branch of branches ?? []) {
       const { data: recipients } = await supabase
@@ -235,9 +235,9 @@ export async function GET(request: Request) {
       }
 
       for (const review of mergedById.values()) {
-        // if (review.numericRating !== "1" && review.numericRating !== "2") {
-        //   continue;
-        // }
+        if (review.numericRating !== "1" && review.numericRating !== "2") {
+          continue;
+        }
 
         const isRecent = Date.now() - review.timestampMs < sevenDaysMs;
         if (!isRecent) {
