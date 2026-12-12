@@ -30,12 +30,14 @@ export async function GET(request: Request) {
       process.env.GOOGLE_REDIRECT_URI
     );
 
-    const tokenRes = await fetch("https://googleapis.com", {
+    const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
+
+    const tokenRes = await fetch(`https://${OAUTH_HOST}/token`, {
       method: "POST",
       cache: "no-store",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "Accept-Encoding": "identity", // Prevents raw gzip binary response
+        "Accept-Encoding": "identity",
       },
       body: new URLSearchParams({
         code,
