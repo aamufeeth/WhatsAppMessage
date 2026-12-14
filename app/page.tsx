@@ -71,7 +71,7 @@ async function DashboardContent({searchParams}: PageProps) {
                     <option value="All">All Branches</option>
                     {branches?.map((branch: any) => (
                         <option key={branch.id} value={branch.id}>
-                            {branch.name}
+                            {branch.branch_name}
                         </option>
                     ))}
                 </select>
@@ -88,7 +88,7 @@ async function DashboardContent({searchParams}: PageProps) {
                 </div>
 
                 <div className="overflow-x-auto">
-                    <DataTable tableData={phoneNumbers ?? []} tableType="phoneno" />
+                    <DataTable tableData={phoneNumbers ?? []} branches={branches} tableType="phoneno" isTable={false} />
                 </div>
             </div>
 
@@ -118,9 +118,9 @@ export default function Home({searchParams}: PageProps) {
                 </Link>
             </div>
 
-            {/* <Suspense fallback={<p>Loading dashboard...</p>}> */}
+            <Suspense fallback={<p>Loading dashboard...</p>}>
                 <DashboardContent searchParams={searchParams} />
-            {/* </Suspense> */}
+            </Suspense>
         </>
     );
 }
