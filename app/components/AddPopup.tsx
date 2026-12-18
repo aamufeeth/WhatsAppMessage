@@ -8,10 +8,12 @@ import {X} from "lucide-react";
 
 type ModalHandlerProps = {
     branches: string[];
-    color:string
+    color:string;
+    clietId:any;
+    CountryCode: any[]
 };
 
-export default function AddPopup({branches, color}: ModalHandlerProps) {
+export default function AddPopup({clietId, branches, color, CountryCode}: ModalHandlerProps) {
     let editingId = 0;
     let error = null;
     const router = useRouter();
@@ -23,8 +25,6 @@ export default function AddPopup({branches, color}: ModalHandlerProps) {
             router.refresh();
         }, 500);
     };
-
-   
 
     
 
@@ -46,8 +46,15 @@ export default function AddPopup({branches, color}: ModalHandlerProps) {
                 </div>
                 <form action={formAction}>
                     <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <input type="hidden" name="clietId" value={clietId}/>
                         <FormField label="Phone Number *">
-                            <input name="phone" placeholder="+91 XXXXX XXXXX" className="input-field border border-[var(--brand)] rounded-lg p-2 min-w-[250px] border-2" />
+                            <select name="c-code" className="input-field border border-[var(--brand)] rounded-lg p-2 py-2.5 mr-1 w-[50px] border-2">
+                                {CountryCode.map((country:any) => (
+                                    <option value={country?.countryCallingCode}>{country?.countryCode} - {country?.countryCallingCode}</option>
+                                ))}
+                            </select>
+
+                            <input name="phone" placeholder=" XXXXX XXXXX" className="input-field border border-[var(--brand)] rounded-lg p-2 w-[200px] border-2" />
                         </FormField>
 
                         <FormField label="Manager Name *">

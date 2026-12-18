@@ -1,18 +1,22 @@
+import { createClient } from "@supabase/supabase-js";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { google } from "googleapis";
-import { supabase } from "@/lib/db";
 
-// Construct API hostnames safely so copy-paste cannot strip subdomains or paths
-const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(
-  "."
+// Bypasses RLS safely on the server
+const supabaseAdmin = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
+
+// 👇 2. Keep your existing constants right below it:
+const ACCOUNT_HOST = ["mybusinessaccountmanagement", "googleapis", "com"].join(".");
 const NOTIF_HOST = ["mybusinessnotifications", "googleapis", "com"].join(".");
-const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(
-  "."
-);
+const INFO_HOST = ["mybusinessbusinessinformation", "googleapis", "com"].join(".");
+const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
+  const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
 
   if (!code) {
@@ -23,15 +27,36 @@ export async function GET(request: Request) {
   }
 
   try {
-    // 1. Exchange authorization code for OAuth2 tokens
-    const oauth2Client = new google.auth.OAuth2(
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_SECRET,
-      process.env.GOOGLE_REDIRECT_URI
+    // 0. Identify the currently logged-in Supabase user from cookies
+    const cookieStore = await cookies();
+    const supabaseAuth = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      {
+        cookies: {
+          getAll() {
+            return cookieStore.getAll();
+          },
+          setAll(cookiesToSet) {
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, options)
+            );
+          },
+        },
+      }
     );
 
-    const OAUTH_HOST = ["oauth2", "googleapis", "com"].join(".");
+    const {
+      data: { user },
+    } = await supabaseAuth.auth.getUser();
 
+    if (!user) {
+      return NextResponse.redirect(
+        `${origin}/login?error=Please+sign+in+first`
+      );
+    }
+
+    // 1. Exchange authorization code for Google Business Profile OAuth2 tokens
     const tokenRes = await fetch(`https://${OAUTH_HOST}/token`, {
       method: "POST",
       cache: "no-store",
@@ -60,29 +85,17 @@ export async function GET(request: Request) {
       );
     }
 
-    const accessToken = tokens.access_token;
-    const refreshToken = tokens.refresh_token;
-
-    if (!accessToken) {
-      return NextResponse.json(
-        { error: "Failed to retrieve Google access token", details: tokens },
-        { status: 400 }
-      );
-    }
+    const accessToken: string = tokens.access_token;
+    const refreshToken: string | undefined = tokens.refresh_token;
 
     // 2. Fetch Google Business Profile Account(s)
-    const accountsUrl = `https://${ACCOUNT_HOST}/v1/accounts`;
-    const accountsRes = await fetch(accountsUrl, {
+    const accountsRes = await fetch(`https://${ACCOUNT_HOST}/v1/accounts`, {
+      cache: "no-store",
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
     if (!accountsRes.ok) {
       const errText = await accountsRes.text();
-      console.error(
-        "Failed to fetch GBP accounts:",
-        accountsRes.status,
-        errText
-      );
       return NextResponse.json(
         { error: "Failed to fetch Google Business accounts", details: errText },
         { status: 500 }
@@ -111,16 +124,16 @@ export async function GET(request: Request) {
       );
     }
 
-    const googleAccountName: string = account.name; // e.g., "accounts/1160695535239926..."
+    const googleAccountName: string = account.name;
     const businessDisplayName: string =
       account.accountName || "Client Business";
 
-    // 3. Register your Google Cloud Pub/Sub Topic for Review Notifications
+    // 3. Register Google Cloud Pub/Sub Topic for Review Notifications
     if (process.env.GCP_PROJECT_ID && process.env.PUBSUB_TOPIC_NAME) {
       const pubsubTopic = `projects/${process.env.GCP_PROJECT_ID}/topics/${process.env.PUBSUB_TOPIC_NAME}`;
       const notifUrl = `https://${NOTIF_HOST}/v1/${googleAccountName}/notificationSetting?updateMask=pubsubTopic,notificationTypes`;
 
-      const notifRes = await fetch(notifUrl, {
+      await fetch(notifUrl, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -132,84 +145,100 @@ export async function GET(request: Request) {
           notificationTypes: ["NEW_REVIEW", "UPDATED_REVIEW"],
         }),
       });
+    }
 
-      const notifData = await notifRes.json();
-      if (!notifRes.ok) {
-        console.error("Failed to update GBP notificationSetting:", notifData);
-      } else {
-        console.log("GBP notificationSetting linked successfully:", notifData);
+    // 4. Find existing client safely (checks user_id -> google_account_id -> email)
+    let existingClient: { id: number; is_active: boolean } | null = null;
+
+    // 1st check: by user_id
+    const { data: byUser, error: userErr } = await supabaseAdmin
+      .from("clients")
+      .select("id, is_active")
+      .eq("user_id", user.id)
+      .limit(1);
+
+    if (userErr) console.error("Client lookup by user_id error:", userErr);
+    if (byUser && byUser.length > 0) {
+      existingClient = byUser[0];
+    }
+
+    // 2nd check: by google_account_id
+    if (!existingClient) {
+      const { data: byGoogle, error: googleErr } = await supabaseAdmin
+        .from("clients")
+        .select("id, is_active")
+        .eq("google_account_id", googleAccountName)
+        .limit(1);
+
+      if (googleErr)
+        console.error("Client lookup by google_account_id error:", googleErr);
+      if (byGoogle && byGoogle.length > 0) {
+        existingClient = byGoogle[0];
       }
     }
 
-    // 4. Upsert Client safely (without user_id)
+    // 3rd check: by email (catches rows created on signup before Google OAuth)
+    if (!existingClient && user.email) {
+      const { data: byEmail, error: emailErr } = await supabaseAdmin
+        .from("clients")
+        .select("id, is_active")
+        .eq("email", user.email)
+        .limit(1);
 
-    const { data: existingClients, error } = await supabase
-      .from("clients")
-      .select("id")
-      .eq("google_account_id", googleAccountName);
+      if (emailErr) console.error("Client lookup by email error:", emailErr);
+      if (byEmail && byEmail.length > 0) {
+        existingClient = byEmail[0];
+      }
+    }
 
     let clientId: number;
-    const existingClient = existingClients?.at(0);
+    const is_active = existingClient?.is_active ?? false;
 
     if (existingClient) {
       clientId = existingClient.id;
-      // await sql`
-      //   UPDATE clients
-      //   SET
-      //     business_name = ${businessDisplayName},
-      //     refresh_token = COALESCE(${refreshToken || null}, refresh_token),
-      //     is_active = TRUE
-      //   WHERE id = ${clientId}
-      // `;
-      const updatePayload: {
-        business_name: string;
-        is_active: boolean;
-        refresh_token?: string;
-      } = {
+      const updatePayload: Record<string, any> = {
+        user_id: user.id,
+        email: user.email,
         business_name: businessDisplayName,
-        is_active: true,
+        google_account_id: googleAccountName,
       };
 
       if (refreshToken) {
         updatePayload.refresh_token = refreshToken;
       }
 
-      const { error } = await supabase
+      const { error: updateError } = await supabaseAdmin
         .from("clients")
         .update(updatePayload)
         .eq("id", clientId);
+
+      if (updateError) {
+        throw new Error(`Failed to update client: ${updateError.message}`);
+      }
     } else {
-      // const insertedClients = await sql`
-      //   INSERT INTO clients (
-      //     business_name,
-      //     google_account_id,
-      //     refresh_token,
-      //     is_active
-      //   )
-      //   VALUES (
-      //     ${businessDisplayName},
-      //     ${googleAccountName},
-      //     ${refreshToken || null},
-      //     TRUE
-      //   )
-      //   RETURNING id
-      // `;
-      const { data: insertedClients, error } = await supabase
+      const { data: insertedClient, error: insertError } = await supabaseAdmin
         .from("clients")
         .insert({
+          user_id: user.id,
+          email: user.email,
           business_name: businessDisplayName,
           google_account_id: googleAccountName,
           refresh_token: refreshToken || null,
-          is_active: true,
+          is_active: false,
         })
-        .select("id");
+        .select("id, is_active")
+        .single();
 
-      clientId = insertedClients?.at(0)!.id;
+      if (insertError || !insertedClient) {
+        throw new Error(`Failed to save client: ${insertError?.message}`);
+      }
+      clientId = insertedClient.id;
     }
 
-    // 5. Fetch all locations (branches) under this Google Business account
+    // 5. Fetch all owned locations (branches) under this Google Business account
     const locationsUrl = `https://${INFO_HOST}/v1/${googleAccountName}/locations?readMask=name,title,metadata`;
     const locationsRes = await fetch(locationsUrl, {
+      cache: "no-store",
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
@@ -220,10 +249,13 @@ export async function GET(request: Request) {
         : [];
 
       for (const loc of locations) {
-        const adminsUrl = `https://${ACCOUNT_HOST}/v1/${loc.name}/admins`;
-        const adminsRes = await fetch(adminsUrl, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
+        const adminsRes = await fetch(
+          `https://${ACCOUNT_HOST}/v1/${loc.name}/admins`,
+          {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${accessToken}` },
+          }
+        );
 
         if (adminsRes.ok) {
           const adminsData = await adminsRes.json();
@@ -236,66 +268,33 @@ export async function GET(request: Request) {
               (admin.role === "PRIMARY_OWNER" || admin.role === "OWNER")
           );
 
-          // Skip locations where this account is only a MANAGER or SITE_MANAGER
           if (!isOwner) continue;
         }
+
         const fullLocationId = loc.name.startsWith("accounts/")
           ? loc.name
           : `${googleAccountName}/${loc.name}`;
         const branchTitle = loc.title || "Main Branch";
-        // const existingBranches = await sql`
-        //   SELECT id FROM client_branches
-        //   WHERE google_location_id = ${fullLocationId}
-        //   LIMIT 1
-        // `;
-        const { data: existingBranches, error } = await supabase
+
+        const { data: existingBranch } = await supabaseAdmin
           .from("client_branches")
           .select("id")
-          .eq("google_location_id", fullLocationId);
-        const existingBranch = existingBranches?.at(0);
+          .eq("google_location_id", fullLocationId)
+          .limit(1)
+          .single();
+
         if (existingBranch) {
-          // await sql`
-          //   UPDATE client_branches
-          //   SET
-          //     client_id = ${clientId},
-          //     google_account_id = ${googleAccountName},
-          //     branch_name = ${branchTitle},
-          //     is_active = TRUE
-          //   WHERE id = ${existingBranch.id}
-          // `;
-          const updatePayload: {
-            client_id: number;
-            google_account_id: string;
-            branch_name: string;
-            is_active: boolean;
-          } = {
-            client_id: clientId,
-            google_account_id: googleAccountName,
-            branch_name: branchTitle,
-            is_active: true,
-          };
-          const { error } = await supabase
+          await supabaseAdmin
             .from("client_branches")
-            .update(updatePayload)
+            .update({
+              client_id: clientId,
+              google_account_id: googleAccountName,
+              branch_name: branchTitle,
+              is_active: true,
+            })
             .eq("id", existingBranch.id);
         } else {
-          // await sql`
-          //   INSERT INTO client_branches (
-          //     client_id,
-          //     google_account_id,
-          //     google_location_id,
-          //     branch_name,
-          //     is_active
-          //   )
-          //   VALUES (
-          //     ${clientId},
-          //     ${googleAccountName},
-          //     ${fullLocationId},
-          //     ${branchTitle},
-          //     TRUE
-          //   )
-          // `;
-          const { error } = await supabase.from("client_branches").insert({
+          await supabaseAdmin.from("client_branches").insert({
             client_id: clientId,
             google_account_id: googleAccountName,
             google_location_id: fullLocationId,
@@ -304,12 +303,13 @@ export async function GET(request: Request) {
           });
         }
       }
-    } else {
-      console.error("Failed to fetch locations:", await locationsRes.text());
     }
 
-    // 6. Redirect back to your branches page
-    return NextResponse.redirect(new URL("/", request.url));
+    // 6. Redirect based on approval status
+    if (is_active) {
+      return NextResponse.redirect(`${origin}/dashboard`);
+    }
+    return NextResponse.redirect(`${origin}/pending-approval`);
   } catch (error: any) {
     console.error("Google OAuth Callback Error:", error);
     return NextResponse.json(

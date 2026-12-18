@@ -1,194 +1,85 @@
-
 "use client";
 
-import { useState } from "react";
-import type React from "react";
-import {
-    Building2,
-    Eye,
-    EyeOff,
-    LockKeyhole,
-    Mail,
-    ArrowRight,
-    ShieldCheck,
-} from "lucide-react";
+import {useState, useEffect} from "react";
+import {useSearchParams} from "next/navigation";
+import {useAuthUI} from "@/app/context/AuthUIContext";
+import {createClient} from "@/lib/client";
 
 export default function LoginPage() {
-    const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("");
-    const [showPassword, setShowPassword] = useState(false);
-    const [remember, setRemember] = useState(false);
-    const [error, setError] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const searchParams = useSearchParams();
+    const callbackError = searchParams.get("error");
+    const {setSharedValue} = useAuthUI();
 
-    const handleLogin = (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setError("");
+    const handleGoogleLogin = async () => {
+        try {
+            setLoading(true);
+            setError(null);
 
-        if (!email.trim() || !password) {
-            setError("Please enter your email and password.");
-            return;
+            const supabase = createClient();
+            const {error: authError} = await supabase.auth.signInWithOAuth({
+                provider: "google",
+                options: {
+                    redirectTo: `${window.location.origin}/auth/callback`,
+                },
+            });
+
+            if (authError) {
+                setError(authError.message);
+                setLoading(false);
+            }
+        } catch (err: any) {
+            setError(err.message || "Something went wrong during sign-in.");
+            setLoading(false);
         }
-
-        // TODO: Connect Supabase authentication here.
-        setError("Authentication is not configured yet.");
     };
 
+    useEffect(() => {
+        setSharedValue("login");
+    });
+
     return (
-        <main className="min-h-screen bg-gray-100 flex items-center justify-center p-5">
-
-            <div className="w-full max-w-md">
-
-                {/* BRAND */}
-                <div className="flex flex-col items-center mb-8">
-
-                    <div className="w-14 h-14 bg-blue-700 rounded-xl flex items-center justify-center shadow-sm">
-                        <Building2 size={30} className="text-white" />
-                    </div>
-
-                    <h1 className="text-2xl font-bold text-gray-800 mt-4">
-                        Company Admin
-                    </h1>
-
-                    <p className="text-sm text-gray-500 mt-1">
-                        Phone Management System
-                    </p>
-
+        <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
+            <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-gray-200 p-8 space-y-6">
+                <div className="text-center space-y-2">
+                    <h1 className="text-2xl font-bold text-gray-900">Sign in to SherReview</h1>
+                    <p className="text-sm text-gray-500">Monitor Google reviews and get instant WhatsApp alerts</p>
                 </div>
 
-                {/* LOGIN CARD */}
-                <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-8">
-
-                    <div className="mb-7">
-                        <h2 className="text-xl font-bold text-gray-800">
-                            Welcome Back
-                        </h2>
-
-                        <p className="text-sm text-gray-500 mt-2">
-                            Sign in to access your administration panel.
-                        </p>
+                {(error || callbackError) && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-600">
+                        {error || callbackError}
                     </div>
+                )}
 
-                    <form onSubmit={handleLogin} className="space-y-5">
-
-                        {/* EMAIL */}
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Email Address
-                            </label>
-
-                            <div className="relative">
-                                <Mail
-                                    size={18}
-                                    className="absolute left-3 top-3 text-gray-400"
-                                />
-
-                                <input
-                                    type="email"
-                                    value={email}
-                                    onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="admin@company.com"
-                                    autoComplete="username"
-                                    className="w-full border border-gray-300 rounded-lg py-3 pl-10 pr-4 text-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                                    required
-                                />
-                            </div>
-                        </div>
-
-                        {/* PASSWORD */}
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                Password
-                            </label>
-
-                            <div className="relative">
-                                <LockKeyhole
-                                    size={18}
-                                    className="absolute left-3 top-3 text-gray-400"
-                                />
-
-                                <input
-                                    type={showPassword ? "text" : "password"}
-                                    value={password}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                    placeholder="Enter your password"
-                                    autoComplete="current-password"
-                                    className="w-full border border-gray-300 rounded-lg py-3 pl-10 pr-11 text-sm outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                                    required
-                                />
-
-                                <button
-                                    type="button"
-                                    onClick={() => setShowPassword(!showPassword)}
-                                    className="absolute right-3 top-3 text-gray-400 hover:text-gray-700"
-                                    aria-label={showPassword ? "Hide password" : "Show password"}
-                                >
-                                    {showPassword ? (
-                                        <EyeOff size={18} />
-                                    ) : (
-                                        <Eye size={18} />
-                                    )}
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* REMEMBER + FORGOT PASSWORD */}
-                        <div className="flex items-center justify-between">
-
-                            <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={remember}
-                                    onChange={(e) => setRemember(e.target.checked)}
-                                    className="w-4 h-4 accent-blue-700"
-                                />
-                                Remember me
-                            </label>
-
-                            <a
-                                href="/forgot-password"
-                                className="text-sm text-blue-700 hover:text-blue-900 font-medium"
-                            >
-                                Forgot password?
-                            </a>
-
-                        </div>
-
-                        {/* ERROR */}
-                        {error && (
-                            <div className="bg-red-50 border border-red-200 text-red-600 rounded-lg p-3 text-sm">
-                                {error}
-                            </div>
-                        )}
-
-                        {/* LOGIN BUTTON */}
-                        <button
-                            type="submit"
-                            className="w-full bg-blue-700 hover:bg-blue-800 text-white font-medium rounded-lg py-3 flex items-center justify-center gap-2 transition"
-                        >
-                            Sign In
-                            <ArrowRight size={18} />
-                        </button>
-
-                    </form>
-
-                    {/* SECURITY */}
-                    <div className="border-t mt-7 pt-5 flex items-center justify-center gap-2 text-gray-400">
-                        <ShieldCheck size={16} />
-
-                        <span className="text-xs">
-                            Secure Administration Access
-                        </span>
-                    </div>
-
-                </div>
-
-                {/* FOOTER */}
-                <p className="text-center text-xs text-gray-400 mt-6">
-                    {/* © {new Date().getFullYear()} Company Admin. All rights reserved. */}
-                </p>
-
+                <button
+                    type="button"
+                    onClick={handleGoogleLogin}
+                    disabled={loading}
+                    className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl border border-gray-300 bg-white text-gray-800 font-medium hover:bg-gray-50 transition disabled:opacity-50"
+                >
+                    <svg className="w-5 h-5" viewBox="0 0 24 24">
+                        <path
+                            fill="#4285F4"
+                            d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                            fill="#FBBC05"
+                            d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                            fill="#EA4335"
+                            d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                    </svg>
+                    <span>{loading ? "Redirecting to Google..." : "Continue with Google"}</span>
+                </button>
             </div>
-
-        </main>
+        </div>
     );
 }
