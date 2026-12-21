@@ -128,6 +128,9 @@ export default async function DataTable({tableDataRaw = [], branches = [], table
                 </table>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
+                    <p>
+                        {JSON.stringify(result)}
+                    </p>
                     {result?.map((record: any, index: number) => (
                         <div
                             key={record.name ?? index}
