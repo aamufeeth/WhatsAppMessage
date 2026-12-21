@@ -15,8 +15,6 @@ type PageProps = {
     searchParams: Promise<{[key: string]: string | string[] | undefined}>;
 };
 
-
-
 const color: string = "#6a0004";
 
 function getRepeatedCounts<T extends Record<string, any>>(
@@ -85,7 +83,7 @@ async function DashboardContent({searchParams}: PageProps) {
         getBranches(client.id),
         getMssageCount(client.id),
     ]);
-    let  phoneNumbers = rawPhoneNumbers ?? [];
+    let phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
     const duplicatesOnly = getRepeatedCounts(phoneNumbers, "phone_number", true);
     // Output: { "9876543210": 2 }
@@ -94,10 +92,11 @@ async function DashboardContent({searchParams}: PageProps) {
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
     const phoneCount = phoneNumbers.length - totalDuplicateRows;
     const branchCount = branches?.length;
-    async function filterBasedOnBranchView(branchId: number){
-        const phoneNos = await filterBasedOnBranch(branchId) ?? [];
+    const filterBasedOnBranchView = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+        const branchId = Number(e.target.value);
+        const phoneNos = (await filterBasedOnBranch(branchId)) ?? [];
         console.log(phoneNos);
-    }
+    };
     return (
         <>
             {/* SUMMARY CARDS */}
@@ -138,10 +137,10 @@ async function DashboardContent({searchParams}: PageProps) {
                     />
                 </div>
 
-                <select className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
+                <select  onChange={(e) => filterBasedOnBranchView(branch.id)} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
                     <option value="All">All Branches</option>
                     {branches?.map((branch: any) => (
-                        <option onChange={(e) => filterBasedOnBranchView(branch.id)} key={branch.id} value={branch.id}>
+                        <option key={branch.id} value={branch.id}>
                             {branch.branch_name}
                         </option>
                     ))}
