@@ -89,12 +89,20 @@ async function DashboardContent({searchParams}: PageProps) {
     const phoneNumbers = selectedBranchId ? await filterBasedOnBranch(selectedBranchId) : rawPhoneNumbers;
     const branches = rawBranches ?? [];
     const duplicatesOnly = getRepeatedCounts(phoneNumbers ?? [], "phone_number", true);
-    // Output: { "9876543210": 2 }
-
-    // 3. Get total number of repeated entries (e.g. how many duplicate rows exist)
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
-    const phoneCount = phoneNumbers?.length ?? 0 - totalDuplicateRows;
+    const phoneCount = (phoneNumbers?.length ?? 0) - totalDuplicateRows;
     const branchCount = branches?.length;
+    function filterByAnyValue<T extends Record<string, any>>(items: T[], searchTerm: string): T[] {
+        const query = searchTerm.trim().toLowerCase();
+        if (!query) return items; // Return all items if search input is empty
+
+        return items.filter((item) =>
+            Object.values(item).some((value) => {
+                if (value === null || value === undefined) return false;
+                return String(value).toLowerCase().includes(query);
+            })
+        );
+    }
 
     return (
         <>
@@ -135,15 +143,6 @@ async function DashboardContent({searchParams}: PageProps) {
                         className="w-full border border-[var(--brand)] rounded-lg pl-10 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-200"
                     />
                 </div>
-
-                {/* <select  onChange={(e) => filterBasedOnBranchView} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
-                    <option value="All">All Branches</option>
-                    {branches?.map((branch: any) => (
-                        <option key={branch.id} value={branch.id}>
-                            {branch.branch_name}
-                        </option>
-                    ))}
-                </select> */}
                 <BranchFilter branches={branches} />
             </div>
 
