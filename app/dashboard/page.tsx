@@ -17,7 +17,11 @@ type PageProps = {
 
 const color: string = "#6a0004";
 
-function getRepeatedCounts<T extends Record<string, any>>(items: T[], key: keyof T, onlyRepeated: boolean = false): Record<string, number> {
+function getRepeatedCounts<T extends Record<string, any>>(
+    items: T[],
+    key: keyof T,
+    onlyRepeated: boolean = false
+): Record<string, number> {
     const counts = new Map<string, number>();
 
     for (const item of items) {
@@ -81,11 +85,14 @@ async function DashboardContent({searchParams}: PageProps) {
     ]);
     const phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
-    const repeatedP = getRepeatedCounts(phoneNumbers, "phone_number", true);
-    const phoneCountR = phoneNumbers.length - repeatedP.length;
-    const phoneCount = phoneNumbers.length
-    console.log(`length ${repeatedP.length}`);
+    const duplicatesOnly = getRepeatedCounts(phoneNumbers, "phone_number", true);
+    // Output: { "9876543210": 2 }
+
+    // 3. Get total number of repeated entries (e.g. how many duplicate rows exist)
+    const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
+    const phoneCount = phoneNumbers.length;
     const branchCount = branches?.length;
+    console.log(totalDuplicateRows);
     return (
         <>
             {/* SUMMARY CARDS */}
