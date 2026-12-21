@@ -72,7 +72,6 @@ async function DashboardContent({searchParams}: PageProps) {
     // if(client?.email==="shersoftware@gmail.com"){
     //     redirect(`/admin`);
     // }
-    console.log(isSynced);
     await connection();
 
     const [rawPhoneNumbers, rawBranches, messageCount] = await Promise.all([
@@ -85,7 +84,7 @@ async function DashboardContent({searchParams}: PageProps) {
     const repeatedPhoneCount = getRepeatedCounts(phoneNumbers, "phone_number");
     const phoneCountR = phoneNumbers.length - repeatedPhoneCount;
     const phoneCount = phoneCountR > 0 ? phoneCountR : 0;
-    console.log(phoneCount);
+    console.log(repeatedPhoneCount);
     const branchCount = branches?.length;
     return (
         <>
