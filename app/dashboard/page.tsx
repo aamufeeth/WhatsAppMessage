@@ -32,7 +32,7 @@ function getRepeatedCounts<T extends Record<string, any>>(items: T[], key: keyof
         }
     }
 
-    return result.length;
+    return result;
 }
 
 // Move dynamic data fetching into a component wrapped in <Suspense>
@@ -81,10 +81,10 @@ async function DashboardContent({searchParams}: PageProps) {
     ]);
     const phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
-    const repeatedPhoneCount = getRepeatedCounts(phoneNumbers, "phone_number");
-    const phoneCountR = phoneNumbers.length - repeatedPhoneCount;
+    const repeatedP = getRepeatedCounts(phoneNumbers, "phone_number");
+    const phoneCountR = phoneNumbers.length - repeatedP.length;
     const phoneCount = phoneCountR > 0 ? phoneCountR : 0;
-    console.log(repeatedPhoneCount);
+    console.log(repeatedP);
     const branchCount = branches?.length;
     return (
         <>
