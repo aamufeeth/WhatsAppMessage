@@ -127,7 +127,7 @@ async function DashboardContent({searchParams}: PageProps) {
                 </div>
 
                 <div className="overflow-x-auto">
-                    <DataTable tableData={phoneNumbers ?? []} branches={branches} tableType="phoneno" isTable={false} />
+                    <DataTable tableDataRaw={phoneNumbers ?? []} branches={branches} tableType="phoneno" isTable={false} />
                 </div>
             </div>
 

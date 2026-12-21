@@ -5,7 +5,7 @@ import {Key} from "lucide-react";
 import {json} from "stream/consumers";
 import {content} from "googleapis/build/src/apis/content";
 interface DataTableProps {
-    tableData?: Record<string, any>[];
+    tableDataRaw?: Record<string, any>[];
     branches?: any[];
     tableType?: string;
     isTable?: boolean;
