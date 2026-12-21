@@ -9,13 +9,31 @@ import {createServerClient} from "@supabase/ssr";
 import {cookies} from "next/headers";
 import {redirect} from "next/navigation";
 import {getPhoneNumbers, getBranches, getMssageCount} from "@/app/components/DataHandling";
-import PublishValue from '@/app/components/PublishValue'
+import PublishValue from "@/app/components/PublishValue";
 
 type PageProps = {
     searchParams: Promise<{[key: string]: string | string[] | undefined}>;
 };
 
 const color: string = "#6a0004";
+
+function getRepeatedCounts<T extends Record<string, any>>(items: T[], key: keyof T, onlyRepeated: boolean = false) {
+    const counts = new Map<string, number>();
+
+    for (const item of items) {
+        const val = String(item[key]);
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+    }
+
+    const result: Record<string, number> = {};
+    for (const [val, count] of counts.entries()) {
+        if (!onlyRepeated || count > 1) {
+            result[val] = count;
+        }
+    }
+
+    return result.length;
+}
 
 // Move dynamic data fetching into a component wrapped in <Suspense>
 async function DashboardContent({searchParams}: PageProps) {
@@ -47,8 +65,8 @@ async function DashboardContent({searchParams}: PageProps) {
         if (client && !client?.is_active) {
             redirect(`/pending-approval`);
         }
-        if(client.refresh_token){
-            isSynced=true;
+        if (client.refresh_token) {
+            isSynced = true;
         }
     }
     // if(client?.email==="shersoftware@gmail.com"){
@@ -64,13 +82,14 @@ async function DashboardContent({searchParams}: PageProps) {
     ]);
     const phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
-    const phoneCount = phoneNumbers?.length;
+    const phoneCountR = getRepeatedCounts(phoneNumbers, "phone_number");
+    const phoneCount = phoneCountR > 0 ? phoneCountR : 0;
     const branchCount = branches?.length;
     return (
         <>
             {/* SUMMARY CARDS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <PublishValue value={isSynced}/>
+                <PublishValue value={isSynced} />
                 <SummaryCard
                     title="Total Phone Numbers"
                     value={phoneCount ?? 0}
@@ -127,11 +146,21 @@ async function DashboardContent({searchParams}: PageProps) {
                 </div>
 
                 <div className="overflow-x-auto">
-                    <DataTable tableDataRaw={phoneNumbers ?? []} branches={branches} tableType="phoneno" isTable={false} />
+                    <DataTable
+                        tableDataRaw={phoneNumbers ?? []}
+                        branches={branches}
+                        tableType="phoneno"
+                        isTable={false}
+                    />
                 </div>
             </div>
 
-            <AddPopupServerWrapper searchParams={searchParams} branches={branches ?? []} color={color} clietId={client.id} />
+            <AddPopupServerWrapper
+                searchParams={searchParams}
+                branches={branches ?? []}
+                color={color}
+                clietId={client.id}
+            />
         </>
     );
 }
