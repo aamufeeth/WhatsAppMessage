@@ -78,7 +78,7 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
 }
 
 export async function DeleteItem(id: number): Promise<void> {
-    console.log(id)
+    console.log(id);
     if (!id) return;
     try {
         // await sql`DELETE FROM alert_recipients WHERE id = ${id}`;
