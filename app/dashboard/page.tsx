@@ -137,7 +137,7 @@ async function DashboardContent({searchParams}: PageProps) {
                     />
                 </div>
 
-                <select  onChange={(e) => filterBasedOnBranchView(branch.id)} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
+                <select  onChange={(e) => filterBasedOnBranchView} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
                     <option value="All">All Branches</option>
                     {branches?.map((branch: any) => (
                         <option key={branch.id} value={branch.id}>
