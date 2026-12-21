@@ -134,7 +134,7 @@ export default async function DataTable({tableDataRaw = [], branches = [], table
                         >
                             {/* Card Header */}
                             <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-                                <h3 className="text-base font-semibold text-gray-900">{record.name}</h3>
+                                <h3 className="text-base font-semibold text-gray-900">{record.name} - {record.id}</h3>
                                 <span className="text-xs font-medium uppercase text-gray-500"><DeleteButton id={record.id} /></span>
                             </div>
 
