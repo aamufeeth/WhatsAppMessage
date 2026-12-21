@@ -84,7 +84,7 @@ async function DashboardContent({searchParams}: PageProps) {
     const repeatedP = getRepeatedCounts(phoneNumbers, "phone_number");
     const phoneCountR = phoneNumbers.length - repeatedP.length;
     const phoneCount = phoneCountR > 0 ? phoneCountR : 0;
-    console.log(repeatedP);
+    console.log(`length ${repeatedP.length}`);
     const branchCount = branches?.length;
     return (
         <>
