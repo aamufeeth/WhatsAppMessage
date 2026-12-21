@@ -94,8 +94,8 @@ async function DashboardContent({searchParams}: PageProps) {
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
     const phoneCount = phoneNumbers.length - totalDuplicateRows;
     const branchCount = branches?.length;
-    function filterBasedOnBranchView(branchId: number){
-        const phoneNos = filterBasedOnBranch(branchId) ?? [];
+    async function filterBasedOnBranchView(branchId: number){
+        const phoneNos = await filterBasedOnBranch(branchId) ?? [];
         console.log(phoneNos);
     }
     return (
