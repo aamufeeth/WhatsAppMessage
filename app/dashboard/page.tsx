@@ -82,7 +82,7 @@ async function DashboardContent({searchParams}: PageProps) {
     ]);
     const phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
-    const phoneCountR = getRepeatedCounts(phoneNumbers, "phone_number");
+    const phoneCountR = phoneNumbers.length - getRepeatedCounts(phoneNumbers, "phone_number");
     const phoneCount = phoneCountR > 0 ? phoneCountR : 0;
     const branchCount = branches?.length;
     return (
