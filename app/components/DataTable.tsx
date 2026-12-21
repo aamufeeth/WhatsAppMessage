@@ -69,11 +69,12 @@ function getUniqueRecipientsWithBranches(recipients: any[], branches: Branch[]):
         ids: data.ids, // Matches 'ids' in MergedRecipient
     }));
 }
-export default async function DataTable({tableData = [], branches = [], tableType, isTable}: DataTableProps) {
+export default async function DataTable({tableDataRaw = [], branches = [], tableType, isTable}: DataTableProps) {
+    let tableData = tableDataRaw;
     const excludedPhoneKeys = ["id", "client_id", "is_enabled", "created_at"];
     const visiblePhoneKeys =
         tableData.length > 0 ? Object.keys(tableData[0]).filter((key) => !excludedPhoneKeys.includes(key)) : [];
-    const result = getUniqueRecipientsWithBranches(tableData, branches);
+    const result = getUniqueRecipientsWithBranches(tableDataRaw, branches);
     return (
         <>
             {isTable ? (
