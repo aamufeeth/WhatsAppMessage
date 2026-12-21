@@ -90,9 +90,8 @@ async function DashboardContent({searchParams}: PageProps) {
 
     // 3. Get total number of repeated entries (e.g. how many duplicate rows exist)
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
-    const phoneCount = phoneNumbers.length;
+    const phoneCount = phoneNumbers.length - totalDuplicateRows;
     const branchCount = branches?.length;
-    console.log(totalDuplicateRows);
     return (
         <>
             {/* SUMMARY CARDS */}
