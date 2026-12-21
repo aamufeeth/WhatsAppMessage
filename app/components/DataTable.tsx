@@ -85,7 +85,6 @@ export default async function DataTable({tableDataRaw = [], branches = [], table
     const visiblePhoneKeys =
         tableData.length > 0 ? Object.keys(tableData[0]).filter((key) => !excludedPhoneKeys.includes(key)) : [];
     const result = getUniqueRecipientsWithBranches(tableDataRaw, branches);
-    console.log(result);
     return (
         <>
             {isTable ? (

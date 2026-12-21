@@ -57,8 +57,7 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
     const email = (formData.get("email") as string)?.trim();
     const branch = (formData.get("branch") as string)?.trim();
 
-
-    if (!manager || !phone || !(phone.length ===12) || !email || !branch || !Ccode) {
+    if (!manager || !phone || !(phone.length === 12) || !email || !branch || !Ccode) {
         console.log({success: false, message: "All fields are required."});
     }
 
@@ -78,7 +77,6 @@ export async function SaveData(prevState: ActionState, formData: FormData): Prom
 }
 
 export async function DeleteItem(id: number): Promise<void> {
-    console.log(id);
     if (!id) return;
     try {
         // await sql`DELETE FROM alert_recipients WHERE id = ${id}`;
@@ -156,4 +154,17 @@ export async function getMessages() {
         recipient_phone: message.recipient_phone,
     }));
     return formattedMessages;
+}
+
+export async function filterBasedOnBranch(branchId: number) {
+    const {data, error} = await supabase
+    .from("alert_recipients")
+    .select("*") // Or specify columns: 'id, branch_name, google_location_id'
+    .eq("client_id", branchId);
+
+    if (error) {
+        console.error("Error fetching branches:", error.message);
+    }
+
+    return data;
 }

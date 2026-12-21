@@ -8,12 +8,14 @@ import AddPopupServerWrapper from "@/app/components/AddPopupServerWrapper";
 import {createServerClient} from "@supabase/ssr";
 import {cookies} from "next/headers";
 import {redirect} from "next/navigation";
-import {getPhoneNumbers, getBranches, getMssageCount} from "@/app/components/DataHandling";
+import {getPhoneNumbers, getBranches, getMssageCount, filterBasedOnBranch} from "@/app/components/DataHandling";
 import PublishValue from "@/app/components/PublishValue";
 
 type PageProps = {
     searchParams: Promise<{[key: string]: string | string[] | undefined}>;
 };
+
+
 
 const color: string = "#6a0004";
 
@@ -83,7 +85,7 @@ async function DashboardContent({searchParams}: PageProps) {
         getBranches(client.id),
         getMssageCount(client.id),
     ]);
-    const phoneNumbers = rawPhoneNumbers ?? [];
+    let  phoneNumbers = rawPhoneNumbers ?? [];
     const branches = rawBranches ?? [];
     const duplicatesOnly = getRepeatedCounts(phoneNumbers, "phone_number", true);
     // Output: { "9876543210": 2 }
@@ -92,6 +94,10 @@ async function DashboardContent({searchParams}: PageProps) {
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
     const phoneCount = phoneNumbers.length - totalDuplicateRows;
     const branchCount = branches?.length;
+    function filterBasedOnBranchView(branchId: number){
+        const phoneNos = filterBasedOnBranch(branchId) ?? [];
+        console.log(phoneNos);
+    }
     return (
         <>
             {/* SUMMARY CARDS */}
@@ -135,7 +141,7 @@ async function DashboardContent({searchParams}: PageProps) {
                 <select className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
                     <option value="All">All Branches</option>
                     {branches?.map((branch: any) => (
-                        <option key={branch.id} value={branch.id}>
+                        <option onChange={(e) => filterBasedOnBranchView(branch.id)} key={branch.id} value={branch.id}>
                             {branch.branch_name}
                         </option>
                     ))}
