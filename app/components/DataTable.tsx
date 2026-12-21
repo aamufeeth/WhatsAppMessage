@@ -4,71 +4,81 @@ import {getPhoneNumbers} from "./DataHandling";
 import {Key} from "lucide-react";
 import {json} from "stream/consumers";
 import {content} from "googleapis/build/src/apis/content";
+
 interface DataTableProps {
     tableDataRaw?: Record<string, any>[];
     branches?: any[];
     tableType?: string;
     isTable?: boolean;
 }
-interface Branch {
-    id: number;
-    branch_name: string;
-}
-interface MergedRecipient {
-    name: string;
-    branches: Branch[]; // Holds all associated values from the second array
-}
 
 interface Branch {
     id: number;
     branch_name: string;
-    phone_number: string;
+    phone_number?: string;
 }
 
 interface MergedRecipient {
+    id: number;
     name: string;
     branches: Branch[];
-    ids: string[]; // Holds all associated values from the second array
+    ids: string[]; // Holds associated phone numbers
+    recipient_ids?: number[]; // Optional: if a recipient has multiple row IDs across branches
 }
 
 function getUniqueRecipientsWithBranches(recipients: any[], branches: Branch[]): MergedRecipient[] {
     const branchMap = new Map<string, Branch>();
-    const phonNumber: string[] = [];
     for (const branch of branches) {
         branchMap.set(String(branch.id), branch);
     }
 
-    const grouped = new Map<string, {branches: Branch[]; ids: string[]}>();
+    const grouped = new Map<
+        string,
+        { id: number; name: string; branches: Branch[]; ids: string[]; recipient_ids: number[] }
+    >();
 
     for (const recipient of recipients) {
-        const existingBranches = grouped.get(recipient.recipient_name) ?? {
-            branches: [],
-            ids: [],
+        // 1. Define the unique key here
+        const key = recipient.phone_number || recipient.recipient_name;
+
+        // 2. Use `key` instead of `recipient.recipient_name`
+        const existing = grouped.get(key) ?? {
+            id: recipient.id,
+            name: recipient.recipient_name,
+            branches: [] as Branch[],
+            ids: [] as string[],
+            recipient_ids: [] as number[],
         };
+
         const matchedBranch = branchMap.get(String(recipient.branch_id));
 
-        if (matchedBranch && !existingBranches.branches.some((b) => b.id === matchedBranch.id)) {
-            existingBranches.branches.push(matchedBranch);
-            phonNumber.push(recipient.phone_number);
+        if (matchedBranch && !existing.branches.some((b) => b.id === matchedBranch.id)) {
+            existing.branches.push(matchedBranch);
         }
 
-        if (recipient.phone_number && !existingBranches.ids.includes(recipient.phone_number)) {
-            existingBranches.ids.push(recipient.phone_number);
+        if (recipient.phone_number && !existing.ids.includes(recipient.phone_number)) {
+            existing.ids.push(recipient.phone_number);
         }
 
-        grouped.set(recipient.recipient_name, {
-            branches: existingBranches.branches,
-            ids: existingBranches.ids,
-        });
+        if (recipient.id !== undefined && !existing.recipient_ids.includes(recipient.id)) {
+            existing.recipient_ids.push(recipient.id);
+        }
+
+        // 3. Save back to the map using `key`
+        grouped.set(key, existing);
     }
 
-    // 3. Convert the Map into the final deduplicated array
-    return Array.from(grouped.entries()).map(([name, data]) => ({
-        name,
-        branches: data.branches, // Extract the Branch[] array
-        ids: data.ids, // Matches 'ids' in MergedRecipient
+    // 4. Return `data.name` so the table displays the recipient's name
+    return Array.from(grouped.values()).map((data) => ({
+        id: data.id,
+        name: data.name,
+        branches: data.branches,
+        ids: data.ids,
+        recipient_ids: data.recipient_ids,
     }));
 }
+
+
 export default async function DataTable({tableDataRaw = [], branches = [], tableType, isTable}: DataTableProps) {
     let tableData = tableDataRaw;
     const excludedPhoneKeys = ["id", "client_id", "is_enabled", "created_at"];
@@ -128,9 +138,6 @@ export default async function DataTable({tableDataRaw = [], branches = [], table
                 </table>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
-                    <p>
-                        {JSON.stringify(result)}
-                    </p>
                     {result?.map((record: any, index: number) => (
                         <div
                             key={record.name ?? index}
