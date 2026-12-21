@@ -17,7 +17,7 @@ type PageProps = {
 
 const color: string = "#6a0004";
 
-function getRepeatedCounts<T extends Record<string, any>>(items: T[], key: keyof T, onlyRepeated: boolean = false) {
+function getRepeatedCounts<T extends Record<string, any>>(items: T[], key: keyof T, onlyRepeated: boolean = false): Record<string, number> {
     const counts = new Map<string, number>();
 
     for (const item of items) {
