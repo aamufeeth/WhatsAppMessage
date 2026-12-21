@@ -4,6 +4,7 @@ import {Suspense} from "react";
 import {connection} from "next/server";
 import SummaryCard from "@/app/components/sumaryCard";
 import DataTable from "@/app/components/DataTable";
+import BranchFilter from "@/app/components/BranchFilter";
 import AddPopupServerWrapper from "@/app/components/AddPopupServerWrapper";
 import {createServerClient} from "@supabase/ssr";
 import {cookies} from "next/headers";
@@ -83,20 +84,18 @@ async function DashboardContent({searchParams}: PageProps) {
         getBranches(client.id),
         getMssageCount(client.id),
     ]);
-    let phoneNumbers = rawPhoneNumbers ?? [];
+    const {branchId} = await searchParams;
+    const selectedBranchId = branchId ? Number(branchId) : null;
+    const phoneNumbers = selectedBranchId ? await filterBasedOnBranch(selectedBranchId) : rawPhoneNumbers;
     const branches = rawBranches ?? [];
-    const duplicatesOnly = getRepeatedCounts(phoneNumbers, "phone_number", true);
+    const duplicatesOnly = getRepeatedCounts(phoneNumbers ?? [], "phone_number", true);
     // Output: { "9876543210": 2 }
 
     // 3. Get total number of repeated entries (e.g. how many duplicate rows exist)
     const totalDuplicateRows = Object.values(duplicatesOnly).reduce((sum, count) => sum + (count - 1), 0);
-    const phoneCount = phoneNumbers.length - totalDuplicateRows;
+    const phoneCount = phoneNumbers?.length ?? 0 - totalDuplicateRows;
     const branchCount = branches?.length;
-    const filterBasedOnBranchView = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-        const branchId = Number(e.target.value);
-        const phoneNos = (await filterBasedOnBranch(branchId)) ?? [];
-        console.log(phoneNos);
-    };
+
     return (
         <>
             {/* SUMMARY CARDS */}
@@ -137,14 +136,15 @@ async function DashboardContent({searchParams}: PageProps) {
                     />
                 </div>
 
-                <select  onChange={(e) => filterBasedOnBranchView} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
+                {/* <select  onChange={(e) => filterBasedOnBranchView} className="border border-[var(--brand)] rounded-lg px-3 py-2 text-sm bg-white">
                     <option value="All">All Branches</option>
                     {branches?.map((branch: any) => (
                         <option key={branch.id} value={branch.id}>
                             {branch.branch_name}
                         </option>
                     ))}
-                </select>
+                </select> */}
+                <BranchFilter branches={branches} />
             </div>
 
             {/* PHONE DIRECTORY TABLE */}
