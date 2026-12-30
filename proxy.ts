@@ -8,7 +8,8 @@ export async function proxy(request: NextRequest) {
 
  if (
     path.startsWith('/api/webhooks') ||
-    path.startsWith('/api/billing')
+    path.startsWith('/api/billing') ||
+    path.startsWith('/policy')
   ) {
     return NextResponse.next();
   }
