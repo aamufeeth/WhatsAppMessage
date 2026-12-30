@@ -3,6 +3,17 @@ import { NextResponse, type NextRequest } from "next/server";
 const ADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || "shersoftware@gmail.com";
 
 export async function proxy(request: NextRequest) {
+
+   const path = request.nextUrl.pathname;
+
+ if (
+    path.startsWith('/api/webhooks') ||
+    path.startsWith('/api/billing')
+  ) {
+    return NextResponse.next();
+  }
+
+
  let response = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -30,7 +41,6 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const path = request.nextUrl.pathname;
 
   // 1. Public routes that do NOT require login
   const isPublicRoute =
