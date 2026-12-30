@@ -1,7 +1,7 @@
 export default function Policy() {
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-            <div className="max-w-lg w-full bg-white rounded-2xl shadow-sm border border-gray-200 p-8 space-y-6">
+        <div className="flex flex-col gap-6 w-full max-w-4xl mx-auto p-6 bg-gray-50">
+            <div className="w-full bg-white p-6 rounded-xl shadow border border-gray-200 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1.5">
                 <h1>Privacy Policy (Meta & Indian DPDP Act Compliant)</h1>
                 <p>Effective Date: December 30, 2026</p>
                 <p>Last Updated: December 30, 2026</p>
@@ -237,7 +237,7 @@ export default function Policy() {
                     </li>
                 </ol>
             </div>
-            <div className="max-w-lg w-full bg-white rounded-2xl shadow-sm border border-gray-200 p-8 space-y-6">
+            <div className="w-full bg-white p-6 rounded-xl shadow border border-gray-200 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1.5">
                 <h1>Terms of Service (Client Onboarding & Meta Compliance)</h1>
                 <p>Effective Date: December 30, 2026</p>
                 <p>
