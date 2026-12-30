@@ -24,7 +24,8 @@
   "vars": {
     "NEXT_PUBLIC_SUPABASE_URL": "https://hlboejjvgneirrwddrtz.supabase.co",
     "APP_URL": "https://sherreview.live",
-    "GOOGLE_REDIRECT_URI": "https://sherreview.live/api/auth/google/callback"
+    "GOOGLE_REDIRECT_URI": "https://sherreview.live/api/auth/google/callback",
+    "META_WEBHOOK_VERIFY_TOKEN": "shersoft_verify_token_2026"
   },
   "triggers": {
     "crons": [
